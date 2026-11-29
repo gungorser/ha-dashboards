@@ -7,25 +7,27 @@
 //   title: Program                  # optional
 //
 // An entry is a program: a time window (may repeat), a target (areas and/or entities with the
-// gungors `program` feature) and rules. The entry's description holds them as YAML, the rules
-// grouped by domain (the older JSON form with one `rules` key is still read):
+// gungors `program` feature) and limits. The entry's description holds them as YAML, grouped by
+// domain and axis (format of gungors 2.0):
 //   target: [Salon, light.melike_light]
 //   light:
-//     state: "on"
 //     brightness_pct: {max: 40}
-// Rule attributes per domain, with Home Assistant's names: light state ("on"/"off") /
-// brightness_pct / rgb_color / color_temp_kelvin, climate state (heat/off) / temperature,
-// cover current_position (%). Each rule is a value (=) or a min/max. The older names (on,
-// brightness, color, color_temp, hvac_mode, position) are still read. Inside the card the
-// attributes keep those short keys. Defaults may be templates (the cover one follows the sun).
+//     rgb_color: [red, orange]
+//     enforced_presets: [dim]
+// Axes per domain, with Home Assistant's names: light brightness_pct / color_temp_kelvin (min
+// and/or max; = writes min = max) and rgb_color (a choice of main colours), climate temperature,
+// cover current_position (%). enforced_presets keeps the domain at these presets (light off / on /
+// dim / night, climate off / heat, cover savecost). A program only limits: the presets' values come
+// from the default chain (gungors Yapılandır > Varsayılanlar), the program clamps them (min lifts
+// off, max lowers on). Older entries (state, eq, on_start, allow) are still read; the integration
+// rewrites them once. Inside the card the attributes keep short keys.
 // The integration checks every save: an unreadable entry or one that conflicts with an
 // overlapping entry on an entity is refused, and its message is shown in the editor.
 //
 // View: every program (gungors websocket `gungors/programs`) under four headings, each folds
 // away (remembered per browser): "Zamansız" (timeless ones), "Şu an" (running, paused or
 // preheating now), "Gelecek" (by the next start) and "Geçmiş" (ended, folded at first). Pinned
-// ones (gungors.pin_program, shared by everyone) come first under their heading. The defaults a
-// on_start rule returns to are gungors configuration (ha-configs program.yaml) and are not shown here.
+// ones (gungors.pin_program, shared by everyone) come first under their heading.
 // A running one has pause / resume (gungors.pause_program /
 // resume_program) and stop (a timed one: the running occurrence ends now; a timeless one:
 // gungors.stop_program). A timeless program (no time of its own, e.g. "Bebek uyku", kept by
@@ -39,7 +41,7 @@
 // that range (an entity target without an area gets its own row). Each occurrence is one bar
 // from its start to its end, also across midnight; overlapping ones stack. Tap a bar to edit
 // it, a day in the week header to open that day; "Yeni" adds an entry.
-// Preheat: a program with an on_start temperature rule (= or ≥) has "Başlangıçta hedefte olsun" in the
+// Preheat: a program with a temperature min has "Başlangıçta hedefte olsun" in the
 // editor (on by default; off writes `climate: preheat: false`). A thermostat with gungors preheat
 // then heats early so the room is there by the start: the list shows "Ön ısıtma" (state
 // preheating, pause stops it) and the estimate for the next one, the timeline an orange striped
@@ -48,17 +50,19 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "1.14.0";
+const VERSION = "2.0.0";
 const DEFAULT_CAL = "calendar.program";
 
+const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"]];
 const ATTRS = {
-  on: { domain: "light", name: "state", label: "Açık / kapalı", kind: "bool" },
-  brightness: { domain: "light", name: "brightness_pct", label: "Parlaklık", kind: "num", range: true, unit: "%", min: 0, max: 100, step: 1 },
+  brightness: { domain: "light", name: "brightness_pct", label: "Parlaklık", kind: "num", unit: "%", min: 0, max: 100, step: 1 },
   color: { domain: "light", name: "rgb_color", label: "Renk", kind: "color" },
   color_temp: { domain: "light", name: "color_temp_kelvin", label: "Renk sıcaklığı", kind: "num", unit: "K", min: 2000, max: 6500, step: 100 },
-  hvac_mode: { domain: "climate", name: "state", label: "Isıtma modu", kind: "enum", options: [["heat", "Isıtma"], ["off", "Kapalı"]] },
-  temperature: { domain: "climate", name: "temperature", label: "Sıcaklık", kind: "num", range: true, unit: "°C", min: 5, max: 35, step: 0.5 },
-  position: { domain: "cover", name: "current_position", label: "Perde pozisyonu", kind: "num", range: true, unit: "%", min: 0, max: 100, step: 5 },
+  light_presets: { domain: "light", name: "enforced_presets", label: "Sabit preset", kind: "presets", options: LIGHT_PRESETS },
+  temperature: { domain: "climate", name: "temperature", label: "Sıcaklık", kind: "num", unit: "°C", min: 5, max: 35, step: 0.5 },
+  climate_presets: { domain: "climate", name: "enforced_presets", label: "Sabit preset", kind: "presets", options: [["off", "Kapalı"], ["heat", "Isıtma"]] },
+  position: { domain: "cover", name: "current_position", label: "Perde pozisyonu", kind: "num", unit: "%", min: 0, max: 100, step: 5 },
+  cover_presets: { domain: "cover", name: "enforced_presets", label: "Sabit preset", kind: "presets", options: [["savecost", "Tasarruf"]] },
 };
 const OPS = [["eq", "="], ["min", "≥"], ["max", "≤"]];
 const DOMAIN_NAMES = { light: "Işık", climate: "Isıtma", cover: "Perde" };
@@ -68,7 +72,11 @@ const REPEAT_MODES = [["none", "Tekrar yok"], ["daily", "Her gün"], ["weekly", 
 const TIME_MODES = [["time", "Saat"], ["sunrise", "Gün doğumu"], ["sunset", "Gün batımı"]];
 // Run lengths offered when a timeless program starts (minutes).
 const DURATIONS = [[30, "30 dk"], [60, "1 sa"], [120, "2 sa"], [240, "4 sa"], [480, "8 sa"], [720, "12 sa"], [1440, "24 sa"]];
-const COLOR_NAMES = { white: [255, 255, 255], red: [255, 0, 0], green: [0, 128, 0], blue: [0, 0, 255], yellow: [255, 255, 0], orange: [255, 165, 0], purple: [128, 0, 128] };
+// The main colours a colour rule picks from (Home Assistant colour names, as gungors).
+const COLORS = [["red", [255, 0, 0], "Kırmızı"], ["orange", [255, 165, 0], "Turuncu"], ["yellow", [255, 255, 0], "Sarı"],
+  ["green", [0, 128, 0], "Yeşil"], ["cyan", [0, 255, 255], "Camgöbeği"], ["blue", [0, 0, 255], "Mavi"],
+  ["purple", [128, 0, 128], "Mor"], ["pink", [255, 192, 203], "Pembe"], ["white", [255, 255, 255], "Beyaz"]];
+const COLOR_RGB = Object.fromEntries(COLORS.map(([n, rgb]) => [n, rgb]));
 const PREHEAT_ICON = "mdi:thermometer-chevron-up";
 
 // ---------- value helpers ----------
@@ -76,7 +84,6 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const pad = (n) => String(n).padStart(2, "0");
 const num = (v) => (v === "" || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v));
 const hex = (rgb) => "#" + rgb.map((v) => pad(Number(v).toString(16))).join("");
-const rgbOf = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const isEntity = (t) => String(t).includes(".");
 const toggle = (list, x) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
@@ -84,33 +91,50 @@ const optionsHtml = (opts, cur) => opts.map(([v, l]) => `<option value="${v}" ${
 const errText = (e) => e?.message || e;
 // The attribute a name stands for in a domain: Home Assistant's name or the older key.
 function attrOf(domain, key) {
-  if (key === true || key === "true") key = "on"; // YAML 1.1 reads a bare `on:` key as true
   const hit = Object.entries(ATTRS).find(([, a]) => a.domain === domain && a.name === key);
   if (hit) return hit[0];
   return ATTRS[key] && ATTRS[key].domain === domain ? key : null;
 }
-// A value as read: light state "on"/"off" -> true/false, a bare `off` heating mode -> "off".
+// A colour as kept in the card: its main colour name, else [r, g, b].
+const colorIn = (x) => {
+  if (Array.isArray(x)) return (COLORS.find(([, rgb]) => rgb.every((c, i) => c === Number(x[i]))) || [x.map(Number)])[0];
+  return typeof x === "string" && COLOR_RGB[x.toLowerCase()] ? x.toLowerCase() : null;
+};
+const colorRgb = (c) => (Array.isArray(c) ? c : COLOR_RGB[c] || [255, 255, 255]);
+// A value as read -> as kept: numbers {min?, max?}, colours and presets a list (null: unreadable).
+// The older forms (a plain number, eq, on_start, set, allow) are read the way gungors reads them.
 function valueIn(attr, v) {
-  const one = (x) => {
-    if (attr === "on" && typeof x === "string" && /^(on|off)$/i.test(x)) return x.toLowerCase() === "on";
-    if (attr === "hvac_mode" && x === false) return "off";
-    return x;
-  };
-  if (isObj(v)) {
-    const o = { ...v };
-    if ("eq" in o) o.eq = one(o.eq);
-    // The older `set` flag is `on_start` now.
-    if ("set" in o) { if (o.set) o.on_start = true; delete o.set; }
-    return o;
+  const a = ATTRS[attr];
+  if (a.kind === "presets") {
+    const names = (Array.isArray(v) ? v : [v]).map((n) => (n === false ? "off" : n === true ? "on" : n));
+    return names.length && names.every((n) => a.options.some((o) => o[0] === n)) ? [...new Set(names)] : null;
   }
-  return one(v);
+  if (isObj(v)) {
+    v = Object.fromEntries(Object.entries(v).filter(([k]) => !["on_start", "set", "allow"].includes(k)));
+    if ("eq" in v) v = v.eq;
+  }
+  if (a.kind === "color") {
+    const list = Array.isArray(v) && !(v.length === 3 && v.every((x) => typeof x === "number")) ? v : [v];
+    const out = list.map(colorIn);
+    return out.length && out.every((c) => c !== null) ? [...new Set(out.map((c) => JSON.stringify(c)))].map((c) => JSON.parse(c)) : null;
+  }
+  if (!isObj(v)) return num(v) === null ? null : { min: num(v), max: num(v) };
+  const o = {};
+  for (const k of ["min", "max"]) if (k in v) { if (num(v[k]) === null) return null; o[k] = num(v[k]); }
+  return Object.keys(o).length && Object.keys(v).every((k) => k === "min" || k === "max") ? o : null;
 }
-// A value as written: light state true/false -> "on"/"off".
-const valueOut = (attr, v) => (attr === "on" && typeof v === "boolean" ? (v ? "on" : "off") : v);
 // A number with its unit as the card shows it: "40%", "2700K", "20,5°".
 const numText = (a, x) => `${String(x).replace(".", ",")}${a.unit === "%" ? "%" : a.unit === "K" ? "K" : "°"}`;
-// The value a new rule line starts with for an attribute.
-const startValue = (a) => (!a ? "" : a.kind === "bool" ? true : a.kind === "enum" ? a.options[0][0] : a.kind === "color" ? "#ff0000" : "");
+// The operation and value a new rule line starts with for an attribute.
+const startLine = (attr) => {
+  const a = ATTRS[attr];
+  if (!a) return { op: "eq", value: "" };
+  if (a.kind === "presets") return { op: "in", value: [a.options[0][0]] };
+  if (a.kind === "color") return { op: "in", value: ["red"] };
+  return { op: "max", value: "" };
+};
+const colorLabel = (c) => (Array.isArray(c) ? hex(c) : (COLORS.find((x) => x[0] === c) || [c, , c])[2]);
+const presetLabel = (attr, n) => (ATTRS[attr].options.find((o) => o[0] === n) || [n, n])[1];
 
 // ---------- time (house time zone) and sun ----------
 function tzOffsetMin(ts, tz) {
@@ -305,6 +329,7 @@ function yamlParse(text) {
 }
 // ---------- program model ----------
 // An entry's description -> {target, rules, start?, end?, timeless?, preheat?}, null if unreadable.
+// rules: {attr: {min?, max?} | [colour] | [preset]}.
 function parseProgram(raw) {
   if (!raw || !raw.trim()) return null;
   let d;
@@ -316,32 +341,54 @@ function parseProgram(raw) {
     if (d[k] === undefined || d[k] === null) continue;
     if (!(sun[k] = parseSun(d[k]))) return null;
   }
-  const target = typeof d.target === "string" ? [d.target] : d.target;
+  let target = d.target;
+  if (isObj(target)) target = [].concat(target.area_id || [], target.entity_id || []);
+  if (typeof target === "string") target = [target];
   if (!Array.isArray(target) || !target.length) return null;
   const rules = {};
+  const states = {}; // the older `state` rules, by domain
   let preheat = true;
-  const add = (attr, v) => {
+  let dropped = false;
+  const add = (dom, k, v) => {
+    if (k === true || k === "true") k = "on"; // YAML 1.1 reads a bare `on:` key as true
+    if (k === "state" || (dom === "light" && k === "on") || (dom === "climate" && k === "hvac_mode")) {
+      states[dom] = isObj(v) ? v.eq : v;
+      return true;
+    }
+    const attr = attrOf(dom, k);
     if (!attr || attr in rules) return false;
-    rules[attr] = valueIn(attr, v);
-    return true;
+    if (isObj(v) && ["on_start", "set", "allow"].some((f) => f in v)) dropped = true;
+    return (rules[attr] = valueIn(attr, v)) !== null;
   };
   if (d.rules !== undefined) {
-    if (!d.rules || typeof d.rules !== "object") return null;
-    for (const [k, v] of Object.entries(d.rules)) if (!add(DOMAINS.map((dom) => attrOf(dom, k)).find(Boolean), v)) return null;
+    if (!isObj(d.rules)) return null;
+    for (const [k, v] of Object.entries(d.rules)) {
+      const dom = DOMAINS.find((x) => attrOf(x, k)) || (k === "hvac_mode" ? "climate" : k === "on" || k === true || k === "true" ? "light" : null);
+      if (!dom || !add(dom, k, v)) return null;
+    }
   }
   for (const dom of DOMAINS) {
     if (d[dom] === undefined) continue;
     if (!isObj(d[dom])) return null;
     for (const [k, v] of Object.entries(d[dom])) {
       if (dom === "climate" && k === "preheat") { if (typeof v !== "boolean") return null; preheat = v; continue; }
-      if (!add(attrOf(dom, k), v)) return null;
+      if (!add(dom, k, v)) return null;
     }
   }
+  // The older state rules as gungors reads them: light off -> [off] (on is dropped), climate
+  // heat -> [heat] (dropped when a temperature min keeps it on), off -> [off].
+  for (const [dom, st] of Object.entries(states)) {
+    const s = st === false ? "off" : st === true ? "on" : String(st).toLowerCase();
+    const key = `${dom}_presets`;
+    if (dom === "light" && s !== "off") { dropped = true; continue; }
+    if (dom === "climate" && s === "heat" && rules.temperature?.min !== undefined) { dropped = true; continue; }
+    if (!(key in rules)) rules[key] = [s === "heat" ? "heat" : "off"];
+  }
   const timeless = typeof d.timeless === "string" ? d.timeless : null;
-  return Object.keys(rules).length
+  return Object.keys(rules).length || dropped
     ? { target, rules, ...sun, ...(timeless ? { timeless } : {}), ...(preheat ? {} : { preheat: false }) } : null;
 }
-// The description text of a program: YAML, rules grouped by domain (as the integration writes it).
+// The description text of a program: YAML, grouped by domain and axis (as the integration writes it).
 function yamlScalarText(v) {
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "number") return String(v);
@@ -354,125 +401,98 @@ function dumpProgram(target, rules, sun = {}, preheat = true) {
   const out = [`target: ${yamlScalarText(target)}`];
   for (const k of ["start", "end"]) if (sun[k]) out.push(`${k}: ${sunText(sun[k])}`);
   for (const dom of DOMAINS) {
-    const attrs = Object.keys(rules).filter((k) => ATTRS[k] && ATTRS[k].domain === dom);
-    if (!attrs.length) continue;
+    const attrs = Object.keys(ATTRS).filter((k) => ATTRS[k].domain === dom && k in rules);
+    if (!attrs.length && !(dom === "climate" && !preheat)) continue;
     out.push(`${dom}:`);
     for (const k of attrs) {
       const v = rules[k];
-      const obj = isObj(v);
-      const text = obj && (v.on_start || v.allow || !("eq" in v) || Object.keys(v).length > 1)
-        ? `{${["eq", "min", "max"].filter((o) => o in v).map((o) => `${o}: ${yamlScalarText(o === "eq" ? valueOut(k, v[o]) : v[o])}`).join(", ")}${v.on_start ? ", on_start: true" : ""}${v.allow ? `, allow: ${yamlScalarText(v.allow)}` : ""}}`
-        : yamlScalarText(valueOut(k, obj ? v.eq : v));
+      const text = Array.isArray(v) ? yamlScalarText(v)
+        : `{${["min", "max"].filter((o) => o in v).map((o) => `${o}: ${yamlScalarText(v[o])}`).join(", ")}}`;
       out.push(`  ${ATTRS[k].name}: ${text}`);
     }
     if (dom === "climate" && !preheat) out.push("  preheat: false");
   }
   return out.join("\n") + "\n";
 }
-// {attr: value | {eq|min|max, on_start, allow}} -> rule lines [{attr, op, value, start, allow}]
+// rules -> rule lines [{attr, op, value}]: a number min = max is one = line, else a ≥ and/or a ≤
+// line; colours and presets one line with a list (op "in").
 function linesOf(rules) {
   const lines = [];
   for (const [attr, v] of Object.entries(rules || {})) {
-    if (isObj(v)) {
-      for (const op of ["eq", "min", "max"]) {
-        if (op in v) lines.push({ attr, op, value: v[op], start: !!v.on_start, allow: v.allow ? String(v.allow) : "" });
-      }
-    } else lines.push({ attr, op: "eq", value: v, start: false, allow: "" });
+    if (Array.isArray(v)) lines.push({ attr, op: "in", value: [...v] });
+    else if ("min" in v && v.min === v.max) lines.push({ attr, op: "eq", value: v.min });
+    else for (const op of ["min", "max"]) if (op in v) lines.push({ attr, op, value: v[op] });
   }
   return lines;
 }
-// rule lines [{attr, op, value, start, allow}] (form values) -> {attr: value | {eq|min|max, on_start, allow}}
+// rule lines (form values) -> rules
 function rulesOf(lines) {
   const rules = {};
   for (const l of lines) {
     if (!l.attr) continue;
-    const a = ATTRS[l.attr];
-    let v = l.value;
-    if (a.kind === "num") v = num(v);
-    if (a.kind === "bool") v = v === true || v === "true";
-    if (a.kind === "color") v = Array.isArray(v) ? v : COLOR_NAMES[v] || rgbOf(/^#[0-9a-f]{6}$/i.test(v) ? v : "#ffffff");
-    if (l.op === "eq" && !l.start && !allowOf(l)) rules[l.attr] = v;
-    else rules[l.attr] = { ...(isObj(rules[l.attr]) ? rules[l.attr] : {}), [l.op]: v };
-  }
-  // One flag per attribute: on_start when any of its lines is, allow from its lines.
-  for (const l of lines) {
-    if (!l.attr || !isObj(rules[l.attr])) continue;
-    if (l.start) rules[l.attr].on_start = true;
-    if (allowOf(l)) rules[l.attr].allow = allowOf(l);
+    if (ATTRS[l.attr].kind !== "num") { rules[l.attr] = [...(l.value || [])]; continue; }
+    const v = num(l.value);
+    const r = (rules[l.attr] = rules[l.attr] || {});
+    if (l.op === "eq") { r.min = v; r.max = v; } else r[l.op] = v;
   }
   return rules;
 }
-// A line's allowance in minutes, null when none (empty, 0 or not a number).
-const allowOf = (l) => { const n = num(l.allow); return n && n > 0 ? n : null; };
-const isSet = (v) => isObj(v) && !!v.on_start;
-// The temperature a program preheats for: an on_start rule's = or ≥ value (null: no preheat).
+// Enforced presets are filled chips, limits outlined.
+const isSet = (attr) => ATTRS[attr]?.kind === "presets";
+// The temperature a program preheats for: its temperature min (null: no preheat).
 function preheatTarget(rules) {
   const v = rules?.temperature;
-  if (!isSet(v)) return null;
-  return "eq" in v ? v.eq : "min" in v ? v.min : null;
+  return v && "min" in v ? v.min : null;
 }
 const preheats = (p) => !!p && !p.timeless && p.preheat !== false && preheatTarget(p.rules) !== null;
 
 // ---------- rule chips ----------
-// A rule as text: "Parlaklık ≤ 40% (başta uygula, 1 dk izin)".
+// A rule as text: "Parlaklık ≤ 40%", "Renk: Kırmızı, Turuncu", "Sabit preset: Loş".
 function ruleText(attr, v) {
   const a = ATTRS[attr];
   if (!a) return `${attr}: ${JSON.stringify(v)}`;
-  const val = (x) => {
-    if (a.kind === "bool") return x ? "açık" : "kapalı";
-    if (a.kind === "enum") return (a.options.find((o) => o[0] === x) || [x, x])[1];
-    if (a.kind === "color") return Array.isArray(x) ? hex(x) : x;
-    return numText(a, x);
-  };
-  const flags = isObj(v) ? [v.on_start ? "başta uygula" : "", v.allow ? `${String(v.allow).replace(".", ",")} dk izin` : ""].filter(Boolean) : [];
-  const mode = flags.length ? ` (${flags.join(", ")})` : "";
-  if (isObj(v)) {
-    if ("eq" in v) return `${a.label} ${val(v.eq)}${mode}`;
-    if ("min" in v && "max" in v) return `${a.label} ${val(v.min)}–${val(v.max)}${mode}`;
-    if ("min" in v) return `${a.label} ≥ ${val(v.min)}${mode}`;
-    return `${a.label} ≤ ${val(v.max)}${mode}`;
-  }
-  return `${a.label} ${val(v)}`;
+  if (a.kind === "color") return `${a.label}: ${v.map(colorLabel).join(", ")}`;
+  if (a.kind === "presets") return `${DOMAIN_NAMES[a.domain]} ${a.label.toLowerCase()}: ${v.map((n) => presetLabel(attr, n)).join(", ")}`;
+  const val = (x) => numText(a, x);
+  if ("min" in v && "max" in v) return v.min === v.max ? `${a.label} ${val(v.min)}` : `${a.label} ${val(v.min)}–${val(v.max)}`;
+  if ("min" in v) return `${a.label} ≥ ${val(v.min)}`;
+  return `${a.label} ≤ ${val(v.max)}`;
 }
 // A rule as an icon and a short value (the full text is the chip's tooltip).
-const eqOf = (v) => (isObj(v) ? ("eq" in v ? v.eq : undefined) : v);
 function ruleIcon(attr, v) {
-  const eq = eqOf(v);
+  const only = Array.isArray(v) && v.length === 1 ? v[0] : null;
   switch (attr) {
-    case "on": return eq === false ? "mdi:lightbulb-off" : "mdi:lightbulb-on";
+    case "light_presets": return only === "off" ? "mdi:lightbulb-off" : "mdi:lightbulb-on";
     case "brightness": return "mdi:brightness-6";
     case "color": return "mdi:palette";
     case "color_temp": return "mdi:white-balance-sunny";
-    case "hvac_mode": return eq === "off" ? "mdi:radiator-off" : "mdi:radiator";
+    case "climate_presets": return only === "off" ? "mdi:radiator-off" : "mdi:radiator";
     case "temperature": return "mdi:thermometer";
-    case "position": return eq === 0 ? "mdi:roller-shade-closed" : "mdi:roller-shade";
+    case "cover_presets": return "mdi:roller-shade";
+    case "position": return v.max === 0 ? "mdi:roller-shade-closed" : "mdi:roller-shade";
     default: return "mdi:help-circle-outline";
   }
 }
+const swatch = (c) => `<span class="sw" style="background:${hex(colorRgb(c))}"></span>`;
 function ruleValue(attr, v) {
   const a = ATTRS[attr];
   if (!a) return "";
-  const eq = eqOf(v);
-  if (a.kind === "color") {
-    const rgb = Array.isArray(eq) ? eq : COLOR_NAMES[eq];
-    return rgb ? `<span class="sw" style="background:${hex(rgb)}"></span>` : esc(eq);
-  }
-  if (a.kind === "bool") return eq ? "Açık" : "Kapalı";
-  if (attr === "hvac_mode") return eq === "off" ? "Kapalı" : "Açık";
-  if (attr === "position" && (eq === 0 || eq === 100)) return eq ? "Açık" : "Kapalı";
+  if (a.kind === "color") return v.map(swatch).join("");
+  if (a.kind === "presets") return esc(v.map((n) => presetLabel(attr, n)).join(", "));
   const n = (x) => numText(a, x);
-  if (eq !== undefined) return esc(n(eq));
-  if ("min" in v && "max" in v) return esc(`${String(v.min).replace(".", ",")}–${n(v.max)}`);
+  if ("min" in v && "max" in v) {
+    if (v.min !== v.max) return esc(`${String(v.min).replace(".", ",")}–${n(v.max)}`);
+    if (attr === "position" && (v.min === 0 || v.min === 100)) return v.min ? "Açık" : "Kapalı";
+    return esc(n(v.min));
+  }
   return esc("min" in v ? `≥ ${n(v.min)}` : `≤ ${n(v.max)}`);
 }
-// on_start rules (applied at the start) are filled chips, the others outlined.
 const UNREADABLE_CHIP = `<span class="chip warn">Okunamayan açıklama</span>`;
 const ruleChip = (attr, v) =>
-  `<span class="chip ${isSet(v) ? "set" : ""}" title="${esc(ruleText(attr, v))}"><ha-icon icon="${ruleIcon(attr, v)}"></ha-icon>${ruleValue(attr, v)}</span>`;
+  `<span class="chip ${isSet(attr) ? "set" : ""}" title="${esc(ruleText(attr, v))}"><ha-icon icon="${ruleIcon(attr, v)}"></ha-icon>${ruleValue(attr, v)}</span>`;
 const ruleMini = (attr, v) => {
-  const eq = eqOf(v);
-  if (attr === "color" && (Array.isArray(eq) || COLOR_NAMES[eq])) return ruleValue(attr, v);
-  return `<ha-icon class="${isSet(v) ? "set" : ""}" icon="${ruleIcon(attr, v)}"></ha-icon>`;
+  if (attr === "color") return ruleValue(attr, v);
+  return `<ha-icon class="${isSet(attr) ? "set" : ""}" icon="${ruleIcon(attr, v)}"></ha-icon>`;
 };
 
 const CSS = `
@@ -570,13 +590,10 @@ textarea{min-height:140px;font-family:var(--code-font-family,monospace);font-siz
 .day,.tg{padding:6px 10px;border-radius:6px;border:1px solid var(--divider-color);background:none;color:inherit;font:inherit;cursor:pointer}
 .day{min-width:44px}
 .day.on,.tg.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
-.rule{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(56px,.5fr) minmax(0,1fr) 44px 56px 32px;gap:6px;align-items:center}
-.rule.hdr{font-size:.75rem;color:var(--secondary-text-color);margin-bottom:-2px}
-.rule.hdr span{grid-column:4;text-align:center}
-.rule.hdr span+span{grid-column:5}
-.rule input.allow{min-width:0;text-align:center}
-.rule .tog{margin:0;display:flex;justify-content:center;align-items:center;cursor:pointer;min-height:40px}
-.rule .tog input{width:18px;height:18px;min-height:0;margin:0;accent-color:var(--primary-color);cursor:pointer}
+.rule{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(56px,.5fr) minmax(0,1.6fr) 32px;gap:6px;align-items:center}
+.rule .opts{display:flex;flex-wrap:wrap;gap:4px}
+.rule .opts .tg{padding:4px 8px;display:inline-flex;align-items:center;gap:4px}
+.rule .opts .sw{margin:0}
 .x{background:none;border:0;color:var(--secondary-text-color);cursor:pointer;font-size:1.2rem;padding:4px 8px}
 .link{background:none;border:0;padding:0;color:var(--primary-color);font:inherit;font-size:.875rem;cursor:pointer;align-self:flex-start}
 .actions{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:4px}
@@ -874,7 +891,7 @@ class GungorsProgramCard extends HTMLElement {
     if (timeless && !f.summary.trim()) return "Zamansız programa bir ad ver.";
     if (f.rawMode) {
       const p = parseProgram(f.rawDesc);
-      if (!p) return "Açıklama geçerli bir program değil (target ve rules gerekli; start/end: sunrise ya da sunset, ör. sunset-30m).";
+      if (!p) return "Açıklama geçerli bir program değil (target ve light / climate / cover altında sınırlar gerekli; start/end: sunrise ya da sunset, ör. sunset-30m).";
       return timeless && (p.start || p.end || p.timeless) ? "Zamansız programda start / end olmaz." : null;
     }
     if (!f.targets.length) return "En az bir oda ya da cihaz seç.";
@@ -883,8 +900,13 @@ class GungorsProgramCard extends HTMLElement {
     for (const l of f.lines) {
       if (!l.attr) return "Her kuralda bir özellik seç.";
       const a = ATTRS[l.attr];
-      if (a.kind === "num" && num(l.value) === null) return `${a.label}: bir değer gir.`;
-      if (l.op !== "eq" && !a.range) return `${a.label}: yalnızca eşit verilebilir.`;
+      if (a.kind !== "num") {
+        if (!(l.value || []).length) return `${a.label}: en az birini seç.`;
+        if (l.attr in seen) return `${a.label}: bir kez verilebilir.`;
+        seen[l.attr] = ["in"];
+        continue;
+      }
+      if (num(l.value) === null) return `${a.label}: bir değer gir.`;
       (seen[l.attr] = seen[l.attr] || []).push(l.op);
     }
     for (const [attr, ops] of Object.entries(seen)) {
@@ -892,7 +914,11 @@ class GungorsProgramCard extends HTMLElement {
         return `${ATTRS[attr].label}: ya = ya da ≥ / ≤ verilebilir.`;
     }
     const rules = rulesOf(f.lines);
+    for (const [attr, v] of Object.entries(rules))
+      if ("min" in v && "max" in v && v.min > v.max) return `${ATTRS[attr].label}: ≥ değeri ≤ değerinden büyük.`;
     if ("color" in rules && "color_temp" in rules) return "Renk ve renk sıcaklığı aynı programda olamaz.";
+    const lp = rules.light_presets || [];
+    if (lp.includes("on") && (lp.includes("dim") || lp.includes("night"))) return "Sabit preset: Açık, Loş ya da Gece ile birlikte olamaz.";
     return null;
   }
 
@@ -996,7 +1022,7 @@ class GungorsProgramCard extends HTMLElement {
     const end = new Date(Math.max(Date.now(), ev._st.getTime() + 60e3));
     // a sun-relative end would still win over the new end: drop it for this occurrence
     const p = ev._p;
-    const description = p?.end ? dumpProgram(p.target, p.rules, { start: p.start }) : ev.description || "";
+    const description = p?.end ? dumpProgram(p.target, p.rules, { start: p.start }, p.preheat !== false) : ev.description || "";
     const timed = !!ev.start.dateTime;
     const event = {
       summary: ev.summary,
@@ -1107,7 +1133,16 @@ class GungorsProgramCard extends HTMLElement {
       delete: () => this._delete(),
       day: form((f, el) => { f.days = toggle(f.days, el.dataset.d); }),
       tg: form((f, el) => { f.targets = toggle(f.targets, el.dataset.t); }),
-      addrule: form((f) => { f.lines.push({ attr: "", op: "eq", value: "", start: false, allow: "" }); }),
+      addrule: form((f) => { f.lines.push({ attr: "", op: "max", value: "" }); }),
+      // a colour or preset of a list line, on or off
+      ropt: form((f, el) => {
+        const line = f.lines[+el.dataset.ri];
+        let v = el.dataset.o;
+        if (v.startsWith("[")) v = JSON.parse(v);
+        const key = JSON.stringify(v);
+        const list = line.value || [];
+        line.value = list.some((x) => JSON.stringify(x) === key) ? list.filter((x) => JSON.stringify(x) !== key) : [...list, v];
+      }),
       delrule: form((f, el) => { f.lines.splice(+el.dataset.i, 1); }),
       toraw: form((f) => { f.rawDesc = this._programText(f); f.rawMode = true; f.rawBad = false; }),
       toform: form((f) => {
@@ -1150,16 +1185,8 @@ class GungorsProgramCard extends HTMLElement {
     if ("ri" in el.dataset) {
       const line = f.lines[+el.dataset.ri];
       const k = el.dataset.rk;
-      if (k === "start" || k === "allow") {
-        // One flag per attribute: its other lines (min and max) follow.
-        const v = k === "start" ? el.checked : el.value;
-        for (const l of f.lines) if (l === line || (line.attr && l.attr === line.attr)) l[k] = v;
-        if (rerender) this._render();
-        return;
-      }
       line[k] = el.value;
-      if (k === "attr") { line.op = "eq"; line.value = startValue(ATTRS[line.attr]); }
-      if (k === "value" && ATTRS[line.attr]?.kind === "bool") line.value = el.value === "true";
+      if (k === "attr") Object.assign(line, startLine(line.attr));
       if (rerender && (k === "attr" || k === "op")) this._render();
       return;
     }
@@ -1417,19 +1444,19 @@ class GungorsProgramCard extends HTMLElement {
       const attrs = Object.entries(ATTRS).filter(([k, a]) => domains.has(a.domain) || k === l.attr);
       const a = ATTRS[l.attr];
       const attrSel = `<select data-ri="${i}" data-rk="attr" aria-label="Özellik"><option value="" ${l.attr ? "" : "selected"} disabled>Özellik seç</option>${optionsHtml(attrs.map(([k, x]) => [k, `${esc(DOMAIN_NAMES[x.domain])}: ${esc(x.label)}`]), l.attr)}</select>`;
-      const ops = a && a.range ? OPS : [OPS[0]];
-      const opSel = `<select data-ri="${i}" data-rk="op" aria-label="İşlem" ${a ? "" : "disabled"}>${optionsHtml(ops, l.op)}</select>`;
-      let val = `<span></span>`;
-      if (a?.kind === "num") val = `<input type="number" data-ri="${i}" data-rk="value" min="${a.min}" max="${a.max}" step="${a.step}" value="${esc(l.value)}" placeholder="${esc(a.unit)}" aria-label="Değer">`;
-      else if (a?.kind === "bool") val = `<select data-ri="${i}" data-rk="value" aria-label="Değer"><option value="true" ${l.value ? "selected" : ""}>açık</option><option value="false" ${l.value ? "" : "selected"}>kapalı</option></select>`;
-      else if (a?.kind === "enum") val = `<select data-ri="${i}" data-rk="value" aria-label="Değer">${optionsHtml(a.options, l.value)}</select>`;
-      else if (a?.kind === "color") {
-        const v = Array.isArray(l.value) ? hex(l.value) : COLOR_NAMES[l.value] ? hex(COLOR_NAMES[l.value]) : (l.value || "#ff0000");
-        val = `<input type="color" data-ri="${i}" data-rk="value" value="${esc(v)}" aria-label="Renk">`;
+      const del = `<button class="x" data-a="delrule" data-i="${i}" aria-label="Kuralı sil">×</button>`;
+      if (a && a.kind !== "num") {
+        const on = (v) => (l.value || []).some((x) => JSON.stringify(x) === JSON.stringify(v));
+        const opt = (v, label) => `<button class="tg ${on(v) ? "on" : ""}" data-a="ropt" data-ri="${i}" data-o="${esc(Array.isArray(v) ? JSON.stringify(v) : v)}">${label}</button>`;
+        const extra = a.kind === "color" ? (l.value || []).filter((c) => Array.isArray(c)) : [];
+        const opts = a.kind === "color"
+          ? [...COLORS.map(([n, , label]) => opt(n, `${swatch(n)}${esc(label)}`)), ...extra.map((c) => opt(c, `${swatch(c)}${esc(hex(c))}`))]
+          : a.options.map(([n, label]) => opt(n, esc(label)));
+        return `<div class="rule">${attrSel}<span class="note" style="text-align:center">${a.kind === "color" ? "biri" : "sabit"}</span><div class="opts">${opts.join("")}</div>${del}</div>`;
       }
-      const sw = `<label class="tog" title="Açık: program başlarken cihaz bu kurala getirilir (gerekirse ışık ya da ısıtma açılır)."><input type="checkbox" data-ri="${i}" data-rk="start" ${l.start ? "checked" : ""} ${a ? "" : "disabled"} aria-label="Başta uygula"></label>`;
-      const allow = `<input type="number" class="allow" data-ri="${i}" data-rk="allow" min="1" max="1440" step="1" value="${esc(l.allow || "")}" placeholder="–" ${a ? "" : "disabled"} title="Dolu: kurala aykırı değişikliğe bu kadar dakika izin verilir, sonra cihaz önceki haline döner." aria-label="Geçici izin (dakika)">`;
-      return `<div class="rule">${attrSel}${opSel}${val}${sw}${allow}<button class="x" data-a="delrule" data-i="${i}" aria-label="Kuralı sil">×</button></div>`;
+      const opSel = `<select data-ri="${i}" data-rk="op" aria-label="İşlem" ${a ? "" : "disabled"}>${optionsHtml(OPS, l.op)}</select>`;
+      const val = a ? `<input type="number" data-ri="${i}" data-rk="value" min="${a.min}" max="${a.max}" step="${a.step}" value="${esc(l.value)}" placeholder="${esc(a.unit)}" aria-label="Değer">` : `<span></span>`;
+      return `<div class="rule">${attrSel}${opSel}${val}${del}</div>`;
     }).join("");
     const hint = f.targets.length ? "" : `<div class="note">Önce oda ya da cihaz seç; özellikler onların türüne göre listelenir.</div>`;
     const target = f.timeless ? null : preheatTarget(rulesOf(f.lines));
@@ -1437,9 +1464,9 @@ class GungorsProgramCard extends HTMLElement {
     const pre = target === null || num(target) === null ? "" : `<div class="pre-box">
         <label class="check"><input type="checkbox" data-f="preheat" data-rr ${f.preheat !== false ? "checked" : ""}><ha-icon icon="${PREHEAT_ICON}"></ha-icon>Başlangıçta hedefte olsun (ön ısıtma)</label>
         <div class="note">Isıtma, oda ${esc(at)} ${esc(target)}°'de olsun diye gerektiği kadar erken başlar (en fazla 3 saat). Ön ısıtma programın parçasıdır: duraklatılınca durur.</div></div>`;
-    return `<div class="field"><label>Kurallar</label><div class="form" style="gap:6px">${f.lines.length ? `<div class="rule hdr" aria-hidden="true"><span>Başta</span><span>İzin dk</span></div>` : ""}${lines}</div>${hint}${pre}
+    return `<div class="field"><label>Kurallar</label><div class="form" style="gap:6px">${lines}</div>${hint}${pre}
       <button class="link" data-a="addrule" style="margin-top:6px">+ Kural ekle</button>
-      <div class="note">Her kural, program sürerken kurala aykırı değişikliği engeller (kapalı ışık ya da ısıtma kurala uyar sayılır). Başta: program başlarken cihaz kurala getirilir (gerekirse ışık ya da ısıtma açılır), sonra kapatmak serbesttir; program bitince cihaz varsayılana döner (ışık kapalı, renk beyaz, ısıtma kapalı, perde gündüz açık / gece kapalı). İzin dk: kullanıcı ya da duvar düğmesi kurala aykırı bir şey yaparsa o kadar dakika izin verilir, sonra cihaz önceki haline döner.</div></div>`;
+      <div class="note">Program yalnızca sınır koyar: preset'lerin değerleri varsayılan zincirinden gelir (Yapılandır › Varsayılanlar), program onları sınırlar. ≥ kapalıyı da yukarı çeker (ör. sıcaklık ≥ 19: ısıtma kapanmaz), ≤ açığı aşağı çeker. Renk: verilen renklerden en yakını kullanılır. Sabit preset: cihaz program boyunca bu preset'lerde kalır. Kurala aykırı bir istek sınıra çekilir; arayüzden gelirse "Yine de uygula" 1 dakikalığına izin verir.</div></div>`;
   }
 
   // One side's time: a clock time, or sunrise / sunset with an offset in minutes.
