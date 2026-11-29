@@ -29,6 +29,9 @@
 //   start: kaan_sleep_time-30m               # a house-wide time field, sunrise or sunset ± offset
 // The editor's "Tür" picks a class (the fields form follows its selectors: select, boolean,
 // number, time) or "Kurallar" (the limits above). Without `gungors/classes` only Kurallar is offered.
+// Class entries with the same name are one instance with several timings (gungors 3.0.1): the
+// editor lists the others ("Diğer zamanlar") and adds one ("Zaman ekle"); saving one gives the
+// others its class, target and fields.
 // The integration checks every save: an unreadable entry or one that conflicts with an
 // overlapping entry on an entity is refused, and its message is shown in the editor.
 //
@@ -58,7 +61,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "3.0.0";
+const VERSION = "3.1.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -199,6 +202,10 @@ const PRESET_NAMES = {
 };
 const CLASS_NAMES = { bedroom: "Yatak odası (uyku)", livingroom: "Oturma odası" };
 const fieldName = (k) => FIELD_NAMES[k] || k;
+// A program name as gungors matches it: case and accents ignored (same-name class entries
+// are one instance with several timings).
+const nameKey = (n) => String(n || "").trim().toLocaleLowerCase("tr").replace(/ı/g, "i")
+  .normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
 function parseSun(v) {
   const m = typeof v === "string" ? SUN_RE.exec(v.trim()) : null;
   if (!m || (m[2] && !m[3] && !m[4])) return null;
@@ -1176,6 +1183,12 @@ class GungorsProgramCard extends HTMLElement {
     const byKey = (run) => (el) => { const ev = this._find(el.dataset.k); if (ev) run(ev, el); };
     return {
       new: () => this._openForm(this._newForm()),
+      // another timing of the class program being edited: a new entry with its name and fields
+      addtiming: () => {
+        const f = this._form;
+        if (!f.summary.trim()) { this._formError = "Önce programa bir ad ver."; this._render(); return; }
+        this._openForm({ ...this._newForm(), summary: f.summary, klass: f.klass, fields: { ...f.fields }, targets: [...f.targets] });
+      },
       edit: byKey((ev) => {
         const tl = ev.timeless ? ev : ev._p?.timeless ? this._programs.find((p) => p.timeless && p.uid === ev._p.timeless) : null;
         if (tl) this._openForm(this._formFromTimeless(tl));
@@ -1574,7 +1587,7 @@ class GungorsProgramCard extends HTMLElement {
           ${f.rawBad ? `<div class="err">Bu kaydın açıklaması program olarak okunamadı. Düzeltip forma geçebilirsin.</div>` : ""}
           <textarea data-f="rawDesc" aria-label="Program (YAML)">${esc(f.rawDesc)}</textarea>
           <button class="btn small" data-a="toform" style="margin-top:6px">Forma geç</button></div>`
-      : `${this._classSelectHtml(f)}${this._targetsHtml(f)}${f.klass ? this._fieldsHtml(f) : this._rulesHtml(f)}<button class="link" data-a="toraw">YAML olarak düzenle</button>`;
+      : `${this._classSelectHtml(f)}${this._targetsHtml(f)}${f.klass ? this._fieldsHtml(f) + this._timingsHtml(f) : this._rulesHtml(f)}<button class="link" data-a="toraw">YAML olarak düzenle</button>`;
     return `<div class="head"><div class="title">${f.orig ? "Programı düzenle" : "Yeni program"}</div></div>
       <div class="form">
         <div class="field"><label>Ad</label><input type="text" data-f="summary" value="${esc(f.summary)}" placeholder="${f.timeless ? "ör. Bebek uyku" : "ör. melike_uyku"}"></div>
@@ -1629,6 +1642,25 @@ class GungorsProgramCard extends HTMLElement {
     });
     return `<div class="field"><label>Ayarlar</label><div class="form" style="gap:6px">${rows.join("")}</div>
       <div class="note">Tür, odada ışığın, ısıtmanın, perdenin ve tuşların ne yapacağını belirler; burada yalnızca onun sorduğu seçimler var. Değiştirmediğin seçim türün varsayılanı kalır.</div></div>`;
+  }
+
+  // The other timings of a class program (entries with the same name); saving this one
+  // gives them its type, rooms and settings (each keeps its times).
+  _timingsHtml(f) {
+    if (f.timeless) return "";
+    const key = nameKey(f.summary);
+    const others = key ? this._programs.filter((p) => !p.timeless && p._p?.klass && p.uid !== f.orig?.uid && nameKey(p.summary) === key) : [];
+    const tz = this._tz;
+    const side = (sun, at) => (sun ? sunLabel(sun) : at ? partsInTz(at, tz).time : "?");
+    const days = (rr) => {
+      const m = /BYDAY=([A-Z,]+)/.exec(rr || "");
+      if (m) return WD.filter((w) => m[1].split(",").includes(w[0])).map((w) => w[1]).join(", ");
+      return /FREQ=DAILY/.test(rr || "") ? "Her gün" : rr ? "Tekrarlı" : "Bir kez";
+    };
+    const rows = others.map((p) => `<button class="link" data-a="edit" data-k="${esc(this._key(p))}">${esc(days(p.rrule))}: ${esc(side(p._p.start, p._st))} – ${esc(side(p._p.end, p._en))}</button>`).join("");
+    return `<div class="field"><label>Diğer zamanlar</label>${rows || `<div class="note">Bu programın başka zamanı yok.</div>`}
+      <button class="link" data-a="addtiming">+ Zaman ekle</button>
+      <div class="note">Aynı adlı kayıtlar tek programdır: kaydedince tür, oda ve ayarlar diğer zamanlara da geçer. Kaydetmeden başka zamana geçersen buradaki değişiklik kaybolur.</div></div>`;
   }
 
   _timelessNoteHtml(f) {
