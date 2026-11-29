@@ -29,9 +29,11 @@
 //   start: kaan_sleep_time-30m               # a house-wide time field, sunrise or sunset ± offset
 // The editor's "Tür" picks a class (the fields form follows its selectors: select, boolean,
 // number, time) or "Kurallar" (the limits above). Without `gungors/classes` only Kurallar is offered.
-// Class entries with the same name are one instance with several timings (gungors 3.0.1): the
-// editor lists the others ("Diğer zamanlar") and adds one ("Zaman ekle"); saving one gives the
-// others its class, target and fields.
+// Class entries with the same name are one instance with several timings (gungors 3.0.2): the
+// editor of a class program lists them under "Zamanlar" first (title, days, start – end; each
+// opens in a dialog, "+ Zaman ekle" adds one) and saves each as its own entry named
+// "<name> · <title>". Rooms and devices use Home Assistant's target picker (ha-selector) when the
+// frontend has it, else the card's own buttons. A field may depend on a checkbox (FIELD_DEPENDS).
 // The integration checks every save: an unreadable entry or one that conflicts with an
 // overlapping entry on an entity is refused, and its message is shown in the editor.
 //
@@ -61,7 +63,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "3.1.0";
+const VERSION = "3.2.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -193,7 +195,7 @@ const SUN_NAMES = { sunrise: "Gün doğumu", sunset: "Gün batımı" };
 const FIELD_NAMES = {
   wakeup_time: "Uyanma", kaan_sleep_time: "Kaan uyku", parents_sleep_time: "Ebeveyn uyku", back_home_time: "Eve dönüş",
   heat: "Isıtma", light: "Işık", nightlight: "Gece lambası", coverlight: "Perde aralık kalsın",
-  edgeheat: "Başta ve sonda farklı ısı", edge_hours: "Baş / son kaç saat", edge_heat: "Baş / son ısı",
+  edgeheat: "Derin uyku ısıtma", edge_hours: "Baş / son kaç saat", edge_heat: "Baş / son ısı",
   season: "Mevsim",
 };
 const PRESET_NAMES = {
@@ -204,6 +206,15 @@ const CLASS_NAMES = { bedroom: "Yatak odası (uyku)", livingroom: "Oturma odası
 const fieldName = (k) => FIELD_NAMES[k] || k;
 // A program name as gungors matches it: case and accents ignored (same-name class entries
 // are one instance with several timings).
+// A field shown only while another (a checkbox) is on.
+const FIELD_DEPENDS = { edge_hours: "edgeheat", edge_heat: "edgeheat" };
+// A timing's title rides in its entry's name: "Salon · mamadag" (gungors groups by "Salon").
+const TITLE_SEP = " · ";
+const splitSummary = (s) => {
+  const t = String(s || ""), i = t.indexOf(TITLE_SEP);
+  return i < 0 ? [t.trim(), ""] : [t.slice(0, i).trim(), t.slice(i + TITLE_SEP.length).trim()];
+};
+const TIMING_KEYS = ["allDay", "sDate", "sTime", "eDate", "eTime", "sMode", "sOff", "eMode", "eOff", "mode", "days", "rawRrule"];
 const nameKey = (n) => String(n || "").trim().toLocaleLowerCase("tr").replace(/ı/g, "i")
   .normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
 function parseSun(v) {
@@ -672,6 +683,7 @@ textarea{min-height:140px;font-family:var(--code-font-family,monospace);font-siz
 .cf{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--divider-color)}
 .cf:last-child{border-bottom:0}
 .cf .t{flex:1;min-width:0}
+.cf .trow{background:none;border:0;padding:0;text-align:left;font:inherit;color:inherit;cursor:pointer}
 .cf label.check{font-size:.8rem;color:var(--secondary-text-color);margin:0;white-space:nowrap}
 .act.paused .sum{color:var(--secondary-text-color)}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
@@ -697,6 +709,20 @@ class GungorsProgramCard extends HTMLElement {
   setConfig(config) {
     this._config = { title: "Program", entity: DEFAULT_CAL, ...config };
     this._render();
+    this._loadSelector();
+  }
+
+  // Home Assistant's target picker (ha-selector) is loaded on demand: a card editor that uses
+  // ha-form brings it. Without it the card's own room / device buttons are used.
+  async _loadSelector() {
+    if (customElements.get("ha-selector")) return;
+    try {
+      const helpers = await window.loadCardHelpers?.();
+      const card = await helpers?.createCardElement({ type: "tile", entity: "sun.sun" });
+      await card?.constructor?.getConfigElement?.();
+      await Promise.race([customElements.whenDefined("ha-selector"), new Promise((r) => setTimeout(r, 5000))]);
+    } catch (_) { /* the fallback picker stays */ }
+    if (customElements.get("ha-selector") && this._form) this._render();
   }
 
   set hass(h) {
@@ -855,6 +881,7 @@ class GungorsProgramCard extends HTMLElement {
       targets: [], lines: [], rawMode: false, rawBad: false, rawDesc: "", timeless: false, preheat: true,
       // a new program is an instance of the first program class (gungors 3) when there is one
       klass: Object.keys(this._classes?.programs || {})[0] || "", fields: {},
+      ...(Object.keys(this._classes?.programs || {}).length ? { timings: [], removed: [] } : {}),
     };
   }
 
@@ -865,6 +892,7 @@ class GungorsProgramCard extends HTMLElement {
     return {
       ...this._newForm(), timeless: true, orig: { uid: p.uid, timeless: true }, summary: p.summary || "",
       targets: fields.targets, lines: fields.lines, klass: fields.klass || "", fields: fields.fields || {},
+      timings: fields.klass ? [] : null, removed: [],
       rawMode: !prog, rawBad: !prog, rawDesc: p.description || "",
     };
   }
@@ -950,6 +978,15 @@ class GungorsProgramCard extends HTMLElement {
 
   _validate(f) {
     if (f.timeless) return this._validateProgram(f, true);
+    if (f.timings) {
+      if (!f.summary.trim()) return "Programa bir ad ver.";
+      if (!f.timings.length) return "En az bir zaman ekle.";
+      return this._validateProgram(f, false);
+    }
+    return this._validateTime(f) || this._validateProgram(f, false);
+  }
+
+  _validateTime(f) {
     if (f.mode === "weekly" && !f.days.length) return "Haftanın en az bir gününü seç.";
     if (f.mode === "custom" && !f.rawRrule.trim()) return "Tekrar kuralını (RRULE) gir.";
     if (!f.sDate || !f.eDate || (!f.allDay && ((f.sMode === "time" && !f.sTime) || (f.eMode === "time" && !f.eTime))))
@@ -961,7 +998,7 @@ class GungorsProgramCard extends HTMLElement {
       const { start, end } = this._span(f, f.sDate, f.eDate);
       if (new Date(end) <= new Date(start)) return "Bitiş, başlangıçtan sonra olmalı.";
     }
-    return this._validateProgram(f, false);
+    return null;
   }
 
   _validateProgram(f, timeless) {
@@ -1064,8 +1101,26 @@ class GungorsProgramCard extends HTMLElement {
         const data = { summary: f.summary.trim(), description: this._programText(f) };
         if (f.orig?.timeless) data.uid = f.orig.uid;
         await this._svc("save_timeless_program", data);
-        // a calendar entry made timeless: the entry (a whole series) goes
-        if (f.orig && !f.orig.timeless) await this._calWS("delete", { uid: f.orig.uid });
+        // a calendar entry made timeless: the entry (a whole series, every timing) goes
+        if (f.orig && !f.orig.timeless) {
+          const uids = f.timings ? [...f.timings.map((t) => t.uid).filter(Boolean), ...f.removed] : [f.orig.uid];
+          for (const uid of new Set(uids)) await this._calWS("delete", { uid });
+        }
+        return;
+      }
+      if (f.timings) {
+        // a class program: every timing is an entry "<name> · <title>"
+        for (const t of f.timings) {
+          const g = { ...f, ...t, orig: t.orig, timeless: false, summary: t.title.trim() ? `${f.summary.trim()}${TITLE_SEP}${t.title.trim()}` : f.summary.trim() };
+          const event = this._eventPayload(g);
+          if (t.uid) {
+            const msg = { uid: t.uid, event };
+            if (!t.orig?.rrule && t.orig?.recurrence_id) msg.recurrence_id = t.orig.recurrence_id;
+            await this._calWS("update", msg);
+          } else await this._calWS("create", { event });
+        }
+        for (const uid of f.removed) await this._calWS("delete", { uid });
+        if (f.orig?.timeless) await this._svc("delete_timeless_program", { uid: f.orig.uid });
         return;
       }
       const event = this._eventPayload(f);
@@ -1087,11 +1142,13 @@ class GungorsProgramCard extends HTMLElement {
   _delete() {
     const f = this._form;
     if (!f?.orig?.uid) return;
-    const what = f.orig.timeless ? "Bu zamansız program" : f.mode === "none" ? "Bu program" : "Bu tekrarlı programın tüm serisi";
+    const what = f.orig.timeless ? "Bu zamansız program" : f.timings ? "Bu program ve tüm zamanları" : f.mode === "none" ? "Bu program" : "Bu tekrarlı programın tüm serisi";
     if (!confirm(`${what} silinsin mi?`)) return;
-    this._submit(() => (f.orig.timeless
-      ? this._svc("delete_timeless_program", { uid: f.orig.uid })
-      : this._calWS("delete", { uid: f.orig.uid })), "Silinemedi");
+    this._submit(async () => {
+      if (f.orig.timeless) return this._svc("delete_timeless_program", { uid: f.orig.uid });
+      const uids = f.timings ? [...f.timings.map((t) => t.uid).filter(Boolean), ...f.removed] : [f.orig.uid];
+      for (const uid of new Set(uids)) await this._calWS("delete", { uid });
+    }, "Silinemedi");
   }
 
   // the running occurrence ends now (a series keeps its other occurrences)
@@ -1183,16 +1240,10 @@ class GungorsProgramCard extends HTMLElement {
     const byKey = (run) => (el) => { const ev = this._find(el.dataset.k); if (ev) run(ev, el); };
     return {
       new: () => this._openForm(this._newForm()),
-      // another timing of the class program being edited: a new entry with its name and fields
-      addtiming: () => {
-        const f = this._form;
-        if (!f.summary.trim()) { this._formError = "Önce programa bir ad ver."; this._render(); return; }
-        this._openForm({ ...this._newForm(), summary: f.summary, klass: f.klass, fields: { ...f.fields }, targets: [...f.targets] });
-      },
       edit: byKey((ev) => {
         const tl = ev.timeless ? ev : ev._p?.timeless ? this._programs.find((p) => p.timeless && p.uid === ev._p.timeless) : null;
         if (tl) this._openForm(this._formFromTimeless(tl));
-        else if (!ev._p?.timeless) this._openForm(this._formFromEvent(ev)); // else: a run whose program was deleted
+        else if (!ev._p?.timeless) this._openForm(this._withTimings(this._formFromEvent(ev), ev)); // else: a run whose program was deleted
       }),
       end: byKey((ev) => (ev.timeless ? this._act(() => this._svc("stop_program", { uid: ev.uid }), "Durdurulamadı") : this._endNow(ev))),
       pin: byKey((ev) => this._act(() => this._svc("pin_program", { uid: ev.uid, pinned: !ev.pinned }), "Sabitlenemedi")),
@@ -1212,10 +1263,22 @@ class GungorsProgramCard extends HTMLElement {
       view: (el) => this._setView(el.dataset.v),
       openday: (el) => this._setView("day", el.dataset.d),
       reload: () => this._load(),
-      cancel: () => { this._form = null; this._formError = null; this._render(); },
+      cancel: () => { this._form = null; this._tdlg = null; this._formError = null; this._render(); },
       save: () => this._save(),
       delete: () => this._delete(),
-      day: form((f, el) => { f.days = toggle(f.days, el.dataset.d); }),
+      day: (el) => { const t = this._tdlg ? this._tdlg.t : this._form; t.days = toggle(t.days, el.dataset.d); this._render(); },
+      // the timings of a class program: each in a dialog of its own
+      tadd: () => { this._tdlg = { i: null, t: this._newTiming(), error: null }; this._render(); },
+      tedit: (el) => { this._tdlg = { i: +el.dataset.i, t: JSON.parse(JSON.stringify(this._form.timings[+el.dataset.i])), error: null }; this._render(); },
+      tdel: form((f, el) => { const [t] = f.timings.splice(+el.dataset.i, 1); if (t?.uid) f.removed.push(t.uid); }),
+      tclose: (el, e) => { if (el.classList.contains("dlg-bg") && e.target !== el) return; this._tdlg = null; this._render(); },
+      tok: () => {
+        const d = this._tdlg, f = this._form;
+        const v = this._validateTime(d.t);
+        if (v) { d.error = v; this._render(); return; }
+        if (d.i === null) f.timings.push(d.t); else f.timings[d.i] = d.t;
+        this._tdlg = null; this._formError = null; this._render();
+      },
       tg: form((f, el) => { f.targets = toggle(f.targets, el.dataset.t); }),
       addrule: form((f) => { f.lines.push({ attr: "", op: "max", value: "" }); }),
       // a colour or preset of a list line, on or off
@@ -1248,7 +1311,7 @@ class GungorsProgramCard extends HTMLElement {
     return [...this._programs, ...this._events].find((ev) => this._key(ev) === key);
   }
 
-  _openForm(f) { this._form = f; this._formError = null; this._render(); }
+  _openForm(f) { this._form = f; this._tdlg = null; this._formError = null; this._render(); }
 
   // Typing and choosing in the form. data-ri/data-rk: a rule line's field; data-f: a form field;
   // data-rr: the form is drawn again once the change is made.
@@ -1263,7 +1326,8 @@ class GungorsProgramCard extends HTMLElement {
       if (e.type === "change") this._loadConflicts();
       return;
     }
-    const f = this._form;
+    const inTiming = this._tdlg && el.closest(".tdlg");
+    const f = inTiming ? this._tdlg.t : this._form;
     if (!f) return;
     const rerender = e.type === "change";
     if ("ri" in el.dataset) {
@@ -1286,8 +1350,39 @@ class GungorsProgramCard extends HTMLElement {
     if (k === "addEntity") {
       // "Cihaz ekle…": the chosen entity becomes a target, the select goes back to its prompt
       if (el.value && !f.targets.includes(el.value)) f.targets.push(el.value);
+    } else if (k === "klass" && !inTiming) {
+      this._switchKind(f, el.value);
     } else f[k] = el.type === "checkbox" ? el.checked : el.value;
     if (rerender && "rr" in el.dataset) this._render();
+  }
+
+  // Kurallar <-> a class: a class program keeps its times as a list of timings.
+  _switchKind(f, klass) {
+    if (klass && !f.klass && !f.timings) {
+      f.timings = f.timeless ? [] : [{ ...this._pick(f), uid: f.orig?.timeless ? null : f.orig?.uid || null, orig: f.orig?.timeless ? null : f.orig, title: "" }];
+      f.removed = [];
+    } else if (!klass && f.klass && f.timings) {
+      if (f.timings.length > 1) { this._formError = "Birden çok zamanı olan program Kurallar'a çevrilemez."; return; }
+      if (f.timings[0]) Object.assign(f, this._pick(f.timings[0]));
+      f.timings = null;
+    }
+    f.klass = klass;
+  }
+  _pick(x) { return Object.fromEntries(TIMING_KEYS.map((k) => [k, Array.isArray(x[k]) ? [...x[k]] : x[k]])); }
+  _newTiming() { return { ...this._pick(this._newForm()), uid: null, orig: null, title: "" }; }
+
+  // A class program opened from one of its entries: all its timings (same name) in one form.
+  _withTimings(form, ev) {
+    if (!form.klass || form.rawMode) return form;
+    const [base] = splitSummary(ev.summary);
+    const key = nameKey(base);
+    const mine = this._programs.filter((p) => !p.timeless && p._p?.klass && nameKey(splitSummary(p.summary)[0]) === key);
+    if (!mine.some((p) => p.uid === ev.uid)) mine.unshift(ev);
+    const timings = mine.map((p) => {
+      const x = this._formFromEvent(p);
+      return { ...this._pick(x), uid: p.uid, orig: x.orig, title: splitSummary(p.summary)[1] };
+    });
+    return { ...form, summary: base, timings, removed: [] };
   }
 
   // ---------- render ----------
@@ -1524,6 +1619,7 @@ class GungorsProgramCard extends HTMLElement {
   }
 
   _targetsHtml(f) {
+    if (customElements.get("ha-selector")) return `<div class="field"><label>Hedef</label><div class="ha-target"></div></div>`;
     const areas = this._areasWithEntities();
     const ents = this._programEntities().sort((a, b) => this._entityName(a).localeCompare(this._entityName(b), "tr"));
     const known = new Set([...areas.map((a) => a.id), ...ents]);
@@ -1587,13 +1683,31 @@ class GungorsProgramCard extends HTMLElement {
           ${f.rawBad ? `<div class="err">Bu kaydın açıklaması program olarak okunamadı. Düzeltip forma geçebilirsin.</div>` : ""}
           <textarea data-f="rawDesc" aria-label="Program (YAML)">${esc(f.rawDesc)}</textarea>
           <button class="btn small" data-a="toform" style="margin-top:6px">Forma geç</button></div>`
-      : `${this._classSelectHtml(f)}${this._targetsHtml(f)}${f.klass ? this._fieldsHtml(f) + this._timingsHtml(f) : this._rulesHtml(f)}<button class="link" data-a="toraw">YAML olarak düzenle</button>`;
+      : `${this._classSelectHtml(f)}${this._targetsHtml(f)}${f.klass ? this._fieldsHtml(f) : this._rulesHtml(f)}<button class="link" data-a="toraw">YAML olarak düzenle</button>`;
+    if (f.timings && !f.rawMode) return this._classFormHtml(f, b);
     return `<div class="head"><div class="title">${f.orig ? "Programı düzenle" : "Yeni program"}</div></div>
       <div class="form">
         <div class="field"><label>Ad</label><input type="text" data-f="summary" value="${esc(f.summary)}" placeholder="${f.timeless ? "ör. Bebek uyku" : "ör. melike_uyku"}"></div>
         <label class="check" title="Saati yok: listede ▶ ile başlatılır, ■ ile durur"><input type="checkbox" data-f="timeless" data-rr ${f.timeless ? "checked" : ""}>Zamansız</label>
         ${f.timeless ? this._timelessNoteHtml(f) : this._whenHtml(f)}
         ${program}
+        ${this._formError ? `<div class="err">${esc(this._formError)}</div>` : ""}
+        <div class="actions">
+          ${f.orig ? `<button class="btn danger" data-a="delete" ${b}>Sil</button>` : ""}
+          <div class="right"><button class="btn" data-a="cancel" ${b}>Vazgeç</button><button class="btn primary" data-a="save" ${b}>${this._busy ? "Kaydediliyor…" : "Kaydet"}</button></div>
+        </div>
+      </div>`;
+  }
+
+  // A class program: name, "Zamansız", its timings (a list, each edited in a dialog), then
+  // the type, the rooms and devices, and the type's settings.
+  _classFormHtml(f, b) {
+    return `<div class="head"><div class="title">${f.orig ? "Programı düzenle" : "Yeni program"}</div></div>
+      <div class="form">
+        <div class="field"><label>Ad</label><input type="text" data-f="summary" value="${esc(f.summary)}" placeholder="ör. Salon"></div>
+        <label class="check" title="Saati yok: listede ▶ ile başlatılır, ■ ile durur"><input type="checkbox" data-f="timeless" data-rr ${f.timeless ? "checked" : ""}>Zamansız</label>
+        ${f.timeless ? this._timelessNoteHtml(f) : this._timingsHtml(f)}
+        ${this._classSelectHtml(f)}${this._targetsHtml(f)}${this._fieldsHtml(f)}
         ${this._formError ? `<div class="err">${esc(this._formError)}</div>` : ""}
         <div class="actions">
           ${f.orig ? `<button class="btn danger" data-a="delete" ${b}>Sil</button>` : ""}
@@ -1622,7 +1736,8 @@ class GungorsProgramCard extends HTMLElement {
   _fieldsHtml(f) {
     const specs = this._classSpecs(f);
     if (!specs.length) return `<div class="note">Bu türün alanları okunamadı; YAML olarak düzenleyebilirsin.</div>`;
-    const rows = specs.map((spec) => {
+    const value = (k) => (k in f.fields ? f.fields[k] : specs.find((x) => x.name === k)?.default);
+    const rows = specs.filter((spec) => !FIELD_DEPENDS[spec.name] || value(FIELD_DEPENDS[spec.name])).map((spec) => {
       const k = spec.name, sel = spec.selector || {};
       const v = k in f.fields ? f.fields[k] : spec.default;
       const label = esc(fieldName(k));
@@ -1644,23 +1759,19 @@ class GungorsProgramCard extends HTMLElement {
       <div class="note">Tür, odada ışığın, ısıtmanın, perdenin ve tuşların ne yapacağını belirler; burada yalnızca onun sorduğu seçimler var. Değiştirmediğin seçim türün varsayılanı kalır.</div></div>`;
   }
 
-  // The other timings of a class program (entries with the same name); saving this one
-  // gives them its type, rooms and settings (each keeps its times).
+  // The timings of a class program, one row each (title, days, start – end); a row opens it
+  // in a dialog, × removes it. Saving the program saves every timing as its own entry.
   _timingsHtml(f) {
-    if (f.timeless) return "";
-    const key = nameKey(f.summary);
-    const others = key ? this._programs.filter((p) => !p.timeless && p._p?.klass && p.uid !== f.orig?.uid && nameKey(p.summary) === key) : [];
-    const tz = this._tz;
-    const side = (sun, at) => (sun ? sunLabel(sun) : at ? partsInTz(at, tz).time : "?");
-    const days = (rr) => {
-      const m = /BYDAY=([A-Z,]+)/.exec(rr || "");
-      if (m) return WD.filter((w) => m[1].split(",").includes(w[0])).map((w) => w[1]).join(", ");
-      return /FREQ=DAILY/.test(rr || "") ? "Her gün" : rr ? "Tekrarlı" : "Bir kez";
-    };
-    const rows = others.map((p) => `<button class="link" data-a="edit" data-k="${esc(this._key(p))}">${esc(days(p.rrule))}: ${esc(side(p._p.start, p._st))} – ${esc(side(p._p.end, p._en))}</button>`).join("");
-    return `<div class="field"><label>Diğer zamanlar</label>${rows || `<div class="note">Bu programın başka zamanı yok.</div>`}
-      <button class="link" data-a="addtiming">+ Zaman ekle</button>
-      <div class="note">Aynı adlı kayıtlar tek programdır: kaydedince tür, oda ve ayarlar diğer zamanlara da geçer. Kaydetmeden başka zamana geçersen buradaki değişiklik kaybolur.</div></div>`;
+    const side = (t, x) => (t[`${x}Mode`] === "time" ? t[`${x}Time`] : sunLabel({ event: t[`${x}Mode`], offset: Math.round(num(t[`${x}Off`]) || 0) }));
+    const days = (t) => (t.mode === "daily" ? "Her gün"
+      : t.mode === "weekly" ? WD.filter((w) => t.days.includes(w[0])).map((w) => w[1]).join(", ")
+      : t.mode === "custom" ? "Özel tekrar" : fmtDate(t.sDate));
+    const rows = f.timings.map((t, i) => `<div class="cf"><button class="t trow" data-a="tedit" data-i="${i}">
+        <div class="sum">${esc(t.title || "(başlıksız)")}</div>
+        <div class="sub">${esc(days(t))} · ${esc(t.allDay ? "Tüm gün" : `${side(t, "s")} – ${side(t, "e")}`)}</div></button>
+        <button class="x" data-a="tdel" data-i="${i}" aria-label="Zamanı sil">×</button></div>`).join("");
+    return `<div class="field"><label>Zamanlar</label>${rows || `<div class="note">Henüz zaman yok.</div>`}
+      <button class="btn small" data-a="tadd" style="margin-top:6px">+ Zaman ekle</button></div>`;
   }
 
   _timelessNoteHtml(f) {
@@ -1694,7 +1805,46 @@ class GungorsProgramCard extends HTMLElement {
 
   _render() {
     if (!this._config) return;
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>${this._form ? this._formHtml() : this._listHtml()}${this._dlg ? this._startHtml() : ""}</ha-card>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>${this._form ? this._formHtml() : this._listHtml()}${this._dlg ? this._startHtml() : ""}${this._form && this._tdlg ? this._timingDlgHtml() : ""}</ha-card>`;
+    const host = this.shadowRoot.querySelector(".ha-target");
+    if (host && this._form) host.appendChild(this._targetSelector(this._form));
+  }
+
+  // Home Assistant's target picker for the program's rooms and devices (gungors wrappers with
+  // `program`). A floor becomes its rooms, a device or label its entities.
+  _targetSelector(f) {
+    const el = document.createElement("ha-selector");
+    el.hass = this._hass;
+    el.selector = { target: { entity: { integration: "gungors", domain: ["light", "climate", "cover"] } } };
+    el.value = { area_id: f.targets.filter((t) => !isEntity(t)), entity_id: f.targets.filter(isEntity) };
+    el.addEventListener("value-changed", (e) => {
+      const v = e.detail?.value || {}, arr = (x) => (x == null ? [] : [].concat(x));
+      const areas = Object.values(this._hass.areas || {}), ents = Object.values(this._hass.entities || {});
+      const area = [...arr(v.area_id)], ent = [...arr(v.entity_id)];
+      for (const fl of arr(v.floor_id)) area.push(...areas.filter((a) => a.floor_id === fl).map((a) => a.area_id));
+      for (const d of arr(v.device_id)) ent.push(...ents.filter((x) => x.device_id === d).map((x) => x.entity_id));
+      for (const l of arr(v.label_id)) {
+        area.push(...areas.filter((a) => (a.labels || []).includes(l)).map((a) => a.area_id));
+        ent.push(...ents.filter((x) => (x.labels || []).includes(l)).map((x) => x.entity_id));
+      }
+      const ours = new Set(this._programEntities());
+      f.targets = [...new Set([...area, ...ent.filter((x) => ours.has(x))])];
+      this._render();
+    });
+    return el;
+  }
+
+  // One timing of a class program: its title, start and end, repeat.
+  _timingDlgHtml() {
+    const d = this._tdlg, t = d.t;
+    return `<div class="dlg-bg tdlg" data-a="tclose"><div class="dlg" role="dialog" aria-modal="true" aria-label="Zaman">
+      <div class="head"><div class="title">${d.i === null ? "Zaman ekle" : "Zamanı düzenle"}</div><button class="x" data-a="tclose" aria-label="Kapat">×</button></div>
+      <div class="form">
+        <div class="field"><label>Başlık</label><input type="text" data-f="title" value="${esc(t.title)}" placeholder="ör. haftaiçi, haftasonu, mamadag"></div>
+        ${this._whenHtml(t)}
+        ${d.error ? `<div class="err">${esc(d.error)}</div>` : ""}
+        <div class="actions"><div class="right"><button class="btn" data-a="tclose">Vazgeç</button><button class="btn primary" data-a="tok">Tamam</button></div></div>
+      </div></div></div>`;
   }
 }
 
