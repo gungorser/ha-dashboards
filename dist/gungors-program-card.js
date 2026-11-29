@@ -17,7 +17,7 @@
 // Axes per domain, with Home Assistant's names: light brightness_pct / color_temp_kelvin (min
 // and/or max; = writes min = max) and rgb_color (a choice of main colours), climate temperature,
 // cover current_position (%). enforced_presets keeps the domain at these presets (light off / on /
-// dim / night, climate off / heat, cover savecost). A program only limits: the presets' values come
+// dim / night / warm, climate off / heat, cover savecost). A program only limits: the presets' values come
 // from the default chain (gungors Yapılandır > Varsayılanlar), the program clamps them (min lifts
 // off, max lowers on). Older entries (state, eq, on_start, allow) are still read; the integration
 // rewrites them once. Inside the card the attributes keep short keys.
@@ -50,10 +50,10 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const DEFAULT_CAL = "calendar.program";
 
-const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"]];
+const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
 const ATTRS = {
   brightness: { domain: "light", name: "brightness_pct", label: "Parlaklık", kind: "num", unit: "%", min: 0, max: 100, step: 1 },
   color: { domain: "light", name: "rgb_color", label: "Renk", kind: "color" },
@@ -918,7 +918,7 @@ class GungorsProgramCard extends HTMLElement {
       if ("min" in v && "max" in v && v.min > v.max) return `${ATTRS[attr].label}: ≥ değeri ≤ değerinden büyük.`;
     if ("color" in rules && "color_temp" in rules) return "Renk ve renk sıcaklığı aynı programda olamaz.";
     const lp = rules.light_presets || [];
-    if (lp.includes("on") && (lp.includes("dim") || lp.includes("night"))) return "Sabit preset: Açık, Loş ya da Gece ile birlikte olamaz.";
+    if (lp.includes("on") && ["dim", "night", "warm"].some((n) => lp.includes(n))) return "Sabit preset: Açık, Loş, Gece ya da Sıcak ile birlikte olamaz.";
     return null;
   }
 
