@@ -21,6 +21,14 @@
 // from the default chain (gungors Yapılandır > Varsayılanlar), the program clamps them (min lifts
 // off, max lowers on). Older entries (state, eq, on_start, allow) are still read; the integration
 // rewrites them once. Inside the card the attributes keep short keys.
+// Class programs (gungors 3.0): an entry may instead be an instance of a default class with
+// `ui: program` (websocket `gungors/classes`), which decides lights, heating, covers and buttons:
+//   class: bedroom
+//   target: [Kaan]
+//   fields: {light: dim, nightlight: true}   # only the asked fields the user changed
+//   start: kaan_sleep_time-30m               # a house-wide time field, sunrise or sunset ± offset
+// The editor's "Tür" picks a class (the fields form follows its selectors: select, boolean,
+// number, time) or "Kurallar" (the limits above). Without `gungors/classes` only Kurallar is offered.
 // The integration checks every save: an unreadable entry or one that conflicts with an
 // overlapping entry on an entity is refused, and its message is shown in the editor.
 //
@@ -50,7 +58,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "2.1.0";
+const VERSION = "3.0.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -175,13 +183,28 @@ const msAt = (date, time, tz) => new Date(zonedIso(date, time, tz)).getTime();
 
 // Sun-relative times ("sunset-30m", "sunrise+2h"): the integration works out the real time
 // of every occurrence; the card only needs a close guess for the editor and the stored time.
-const SUN_RE = /^(sunrise|sunset)\s*(?:([+-])\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?)?$/i;
+// A side may also follow a house-wide time field of the default classes (gungors 3:
+// "kaan_sleep_time-30m"); its value comes from the `gungors/classes` websocket.
+const SUN_RE = /^([A-Za-z_][A-Za-z0-9_]*)\s*(?:([+-])\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?)?$/;
 const SUN_NAMES = { sunrise: "Gün doğumu", sunset: "Gün batımı" };
+const FIELD_NAMES = {
+  wakeup_time: "Uyanma", kaan_sleep_time: "Kaan uyku", parents_sleep_time: "Ebeveyn uyku", back_home_time: "Eve dönüş",
+  heat: "Isıtma", light: "Işık", nightlight: "Gece lambası", coverlight: "Perde aralık kalsın",
+  edgeheat: "Başta ve sonda farklı ısı", edge_hours: "Baş / son kaç saat", edge_heat: "Baş / son ısı",
+  season: "Mevsim",
+};
+const PRESET_NAMES = {
+  off: "Kapalı", on: "Açık", dim: "Loş", night: "Gece", warm: "Sıcak", white: "Beyaz", cozy: "Rahat",
+  rest: "Dinlenme", frost: "Don koruma", open: "Açık", closed: "Kapalı", winter: "Kış", summer: "Yaz",
+};
+const CLASS_NAMES = { bedroom: "Yatak odası (uyku)", livingroom: "Oturma odası" };
+const fieldName = (k) => FIELD_NAMES[k] || k;
 function parseSun(v) {
   const m = typeof v === "string" ? SUN_RE.exec(v.trim()) : null;
   if (!m || (m[2] && !m[3] && !m[4])) return null;
   const off = (+(m[3] || 0)) * 60 + (+(m[4] || 0));
-  return { event: m[1].toLowerCase(), offset: m[2] === "-" ? -off : off };
+  const ev = ["sunrise", "sunset"].includes(m[1].toLowerCase()) ? m[1].toLowerCase() : m[1];
+  return { event: ev, offset: m[2] === "-" ? -off : off };
 }
 const hm = (offset) => { const a = Math.abs(offset); return [Math.floor(a / 60), a % 60]; };
 function sunText(sun) {
@@ -191,7 +214,7 @@ function sunText(sun) {
 function sunLabel(sun) {
   const [h, m] = hm(sun.offset);
   const off = sun.offset ? ` ${sun.offset < 0 ? "−" : "+"}${h ? `${h} sa` : ""}${h && m ? " " : ""}${m ? `${m} dk` : ""}` : "";
-  return `${SUN_NAMES[sun.event]}${off}`;
+  return `${SUN_NAMES[sun.event] || fieldName(sun.event)}${off}`;
 }
 // Sunrise or sunset on a date (UTC ms; NOAA approximation, a minute or two off), null if none.
 function sunMs(event, date, lat, lon) {
@@ -335,6 +358,7 @@ function parseProgram(raw) {
   let d;
   try { d = JSON.parse(raw); } catch (e) { try { d = yamlParse(raw); } catch (e2) { return null; } }
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+  if ("class" in d) return parseClassProgram(d);
   if (Object.keys(d).some((k) => !["target", "start", "end", "timeless", "rules"].includes(k) && !DOMAINS.includes(k))) return null;
   const sun = {};
   for (const k of ["start", "end"]) {
@@ -387,6 +411,30 @@ function parseProgram(raw) {
   const timeless = typeof d.timeless === "string" ? d.timeless : null;
   return Object.keys(rules).length || dropped
     ? { target, rules, ...sun, ...(timeless ? { timeless } : {}), ...(preheat ? {} : { preheat: false }) } : null;
+}
+// A class program (gungors 3): `class`, `target`, `fields`, optional start / end.
+function parseClassProgram(d) {
+  if (Object.keys(d).some((k) => !["class", "target", "fields", "start", "end"].includes(k))) return null;
+  if (typeof d.class !== "string" || !d.class.trim()) return null;
+  const sun = {};
+  for (const k of ["start", "end"]) {
+    if (d[k] === undefined || d[k] === null) continue;
+    if (!(sun[k] = parseSun(d[k]))) return null;
+  }
+  let target = d.target;
+  if (isObj(target)) target = [].concat(target.area_id || [], target.entity_id || []);
+  if (typeof target === "string") target = [target];
+  if (!Array.isArray(target) || !target.length) return null;
+  const fields = d.fields === undefined || d.fields === null ? {} : d.fields;
+  if (!isObj(fields)) return null;
+  return { klass: d.class.trim(), target, fields: { ...fields }, rules: {}, ...sun };
+}
+function dumpClassProgram(klass, target, fields, sun = {}) {
+  const out = [`class: ${yamlScalarText(klass)}`, `target: ${yamlScalarText(target)}`];
+  const keys = Object.keys(fields).filter((k) => fields[k] !== undefined && fields[k] !== "");
+  if (keys.length) out.push(`fields: {${keys.map((k) => `${k}: ${yamlScalarText(fields[k])}`).join(", ")}}`);
+  for (const k of ["start", "end"]) if (sun[k]) out.push(`${k}: ${sunText(sun[k])}`);
+  return out.join("\n") + "\n";
 }
 // The description text of a program: YAML, grouped by domain and axis (as the integration writes it).
 function yamlScalarText(v) {
@@ -745,6 +793,8 @@ class GungorsProgramCard extends HTMLElement {
       const ws = new Date(zonedIso(r.start, "00:00", tz));
       const we = new Date(zonedIso(addDays(r.start, r.days), "00:00", tz));
       const [events, list] = await Promise.all([this._fetch(ws, we), this._hass.callWS({ type: "gungors/programs" })]);
+      // the default classes (gungors 3); an older gungors has none: rules programs only
+      if (!this._classes) this._classes = await this._hass.callWS({ type: "gungors/classes" }).catch(() => ({ programs: {}, house: [] }));
       this._events = events;
       this._programs = (list.programs || []).map((p) => this._programEvent(p));
     } catch (err) {
@@ -779,6 +829,7 @@ class GungorsProgramCard extends HTMLElement {
   // The form fields a parsed program fills: targets, rule lines, sun-relative start and end.
   _programFields(p) {
     return {
+      klass: p.klass || "", fields: { ...(p.fields || {}) },
       targets: this._formTargets(p.target), lines: linesOf(p.rules),
       sMode: p.start ? p.start.event : "time", sOff: String(p.start ? p.start.offset : 0),
       eMode: p.end ? p.end.event : "time", eOff: String(p.end ? p.end.offset : 0),
@@ -795,6 +846,8 @@ class GungorsProgramCard extends HTMLElement {
       sMode: "time", sOff: "0", eMode: "time", eOff: "0",
       mode: "none", days: [], rawRrule: "",
       targets: [], lines: [], rawMode: false, rawBad: false, rawDesc: "", timeless: false, preheat: true,
+      // a new program is an instance of the first program class (gungors 3) when there is one
+      klass: Object.keys(this._classes?.programs || {})[0] || "", fields: {},
     };
   }
 
@@ -804,7 +857,7 @@ class GungorsProgramCard extends HTMLElement {
     const fields = prog ? this._programFields(prog) : { targets: [], lines: [] };
     return {
       ...this._newForm(), timeless: true, orig: { uid: p.uid, timeless: true }, summary: p.summary || "",
-      targets: fields.targets, lines: fields.lines,
+      targets: fields.targets, lines: fields.lines, klass: fields.klass || "", fields: fields.fields || {},
       rawMode: !prog, rawBad: !prog, rawDesc: p.description || "",
     };
   }
@@ -828,7 +881,7 @@ class GungorsProgramCard extends HTMLElement {
       orig: { uid: ev.uid, recurrence_id: ev.recurrence_id || null, rrule: ev.rrule || null },
       summary: ev.summary || "", allDay,
       sDate: s.date, sTime: s.time, eDate: e.date, eTime: e.time,
-      sMode: "time", sOff: "0", eMode: "time", eOff: "0", targets: [], lines: [],
+      sMode: "time", sOff: "0", eMode: "time", eOff: "0", targets: [], lines: [], klass: "", fields: {},
       ...(p ? this._programFields(p) : {}),
       mode: rr.mode, days: rr.days, rawRrule: rr.raw, preheat: p?.preheat !== false,
       rawMode: !p, rawBad: !p, rawDesc: ev.description || "",
@@ -848,6 +901,12 @@ class GungorsProgramCard extends HTMLElement {
   _sideTime(f, side, date) {
     const mode = f[`${side}Mode`];
     if (f.allDay || mode === "time") return f[`${side}Time`];
+    const house = this._houseTimes()[mode];
+    if (house) {
+      const [h, m] = house.split(":").map(Number);
+      const total = (((h * 60 + m + Math.round(num(f[`${side}Off`]) || 0)) % 1440) + 1440) % 1440;
+      return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
+    }
     const c = this._hass?.config || {};
     const at = sunMs(mode, date, c.latitude ?? 52.37, c.longitude ?? 4.89);
     if (at === null) return f[`${side}Time`];
@@ -865,9 +924,20 @@ class GungorsProgramCard extends HTMLElement {
     return { start, end };
   }
 
+  // The house-wide time fields (gungors 3): {name: "HH:MM"}.
+  _houseTimes() {
+    return Object.fromEntries((this._classes?.house || [])
+      .filter((x) => x.selector?.time !== undefined && x.default)
+      .map((x) => [x.name, String(x.default).slice(0, 5)]));
+  }
+  _timeModes() {
+    return [...TIME_MODES, ...Object.keys(this._houseTimes()).map((k) => [k, fieldName(k)])];
+  }
+
   _programText(f) {
     if (f.rawMode) return f.rawDesc;
     const target = f.targets.map((t) => (isEntity(t) ? t : this._areaName(t)));
+    if (f.klass) return dumpClassProgram(f.klass, target, this._classFields(f), f.timeless ? {} : this._sunOf(f));
     return dumpProgram(target, rulesOf(f.lines), f.timeless ? {} : this._sunOf(f), f.timeless || f.preheat !== false);
   }
 
@@ -895,6 +965,7 @@ class GungorsProgramCard extends HTMLElement {
       return timeless && (p.start || p.end || p.timeless) ? "Zamansız programda start / end olmaz." : null;
     }
     if (!f.targets.length) return "En az bir oda ya da cihaz seç.";
+    if (f.klass) return null; // the integration checks the class and its fields
     if (!f.lines.length) return "En az bir kural ekle.";
     const seen = {};
     for (const l of f.lines) {
@@ -1190,6 +1261,13 @@ class GungorsProgramCard extends HTMLElement {
       if (rerender && (k === "attr" || k === "op")) this._render();
       return;
     }
+    if ("cf" in el.dataset) {
+      // a class field: a checkbox is true / false, a number input a number
+      const v = el.type === "checkbox" ? el.checked : "num" in el.dataset ? num(el.value) : el.value;
+      if (v === null || v === "") delete f.fields[el.dataset.cf]; else f.fields[el.dataset.cf] = v;
+      if (rerender && "rr" in el.dataset) this._render();
+      return;
+    }
     const k = el.dataset.f;
     if (!k) return;
     if (k === "addEntity") {
@@ -1221,6 +1299,13 @@ class GungorsProgramCard extends HTMLElement {
 
   _ruleChips(ev) {
     if (!ev._p) return UNREADABLE_CHIP;
+    if (ev._p.klass) {
+      const sun = [["start", "Başlangıç"], ["end", "Bitiş"]].filter(([k]) => ev._p[k])
+        .map(([k, w]) => `<span class="chip">${w}: ${esc(sunLabel(ev._p[k]))}</span>`).join("");
+      const fields = Object.entries(ev._p.fields).filter(([, v]) => v !== false)
+        .map(([k, v]) => `<span class="chip">${esc(fieldName(k))}${v === true ? "" : `: ${esc(PRESET_NAMES[v] || v)}`}</span>`).join("");
+      return `<span class="chip"><ha-icon icon="mdi:shape-outline"></ha-icon>${esc(CLASS_NAMES[ev._p.klass] || ev._p.klass)}</span>${sun}${fields}`;
+    }
     const sun = [["start", "Başlangıç"], ["end", "Bitiş"]].filter(([k]) => ev._p[k])
       .map(([k, w]) => `<span class="chip" title="${w}: ${esc(sunLabel(ev._p[k]))}"><ha-icon icon="mdi:weather-sunset-${ev._p[k].event === "sunrise" ? "up" : "down"}"></ha-icon>${w}: ${esc(sunLabel(ev._p[k]))}</span>`).join("");
     return sun + Object.entries(ev._p.rules).map(([k, v]) => ruleChip(k, v)).join("");
@@ -1472,7 +1557,7 @@ class GungorsProgramCard extends HTMLElement {
   // One side's time: a clock time, or sunrise / sunset with an offset in minutes.
   _sideHtml(f, side, label) {
     const mode = f[`${side}Mode`];
-    const sel = `<select data-f="${side}Mode" data-rr aria-label="${label} türü">${optionsHtml(TIME_MODES, mode)}</select>`;
+    const sel = `<select data-f="${side}Mode" data-rr aria-label="${label} türü">${optionsHtml(this._timeModes(), mode)}</select>`;
     if (mode === "time")
       return `<div class="field"><label>${label} saati</label><div class="sunrow">${sel}<input type="time" data-f="${side}Time" value="${esc(f[`${side}Time`])}"></div></div>`;
     const date = f[`${side}Date`];
@@ -1489,7 +1574,7 @@ class GungorsProgramCard extends HTMLElement {
           ${f.rawBad ? `<div class="err">Bu kaydın açıklaması program olarak okunamadı. Düzeltip forma geçebilirsin.</div>` : ""}
           <textarea data-f="rawDesc" aria-label="Program (YAML)">${esc(f.rawDesc)}</textarea>
           <button class="btn small" data-a="toform" style="margin-top:6px">Forma geç</button></div>`
-      : `${this._targetsHtml(f)}${this._rulesHtml(f)}<button class="link" data-a="toraw">YAML olarak düzenle</button>`;
+      : `${this._classSelectHtml(f)}${this._targetsHtml(f)}${f.klass ? this._fieldsHtml(f) : this._rulesHtml(f)}<button class="link" data-a="toraw">YAML olarak düzenle</button>`;
     return `<div class="head"><div class="title">${f.orig ? "Programı düzenle" : "Yeni program"}</div></div>
       <div class="form">
         <div class="field"><label>Ad</label><input type="text" data-f="summary" value="${esc(f.summary)}" placeholder="${f.timeless ? "ör. Bebek uyku" : "ör. melike_uyku"}"></div>
@@ -1502,6 +1587,48 @@ class GungorsProgramCard extends HTMLElement {
           <div class="right"><button class="btn" data-a="cancel" ${b}>Vazgeç</button><button class="btn primary" data-a="save" ${b}>${this._busy ? "Kaydediliyor…" : "Kaydet"}</button></div>
         </div>
       </div>`;
+  }
+
+  // The program's kind: a default class (gungors 3) or the older limits ("Kurallar").
+  _classSelectHtml(f) {
+    const classes = Object.keys(this._classes?.programs || {});
+    if (!classes.length && !f.klass) return "";
+    const opts = [...classes.map((c) => [c, CLASS_NAMES[c] || c]), ["", "Kurallar (eski biçim)"]];
+    if (f.klass && !classes.includes(f.klass)) opts.unshift([f.klass, `${f.klass} (bulunamadı)`]);
+    return `<div class="field"><label>Tür</label><select data-f="klass" data-rr aria-label="Tür">${optionsHtml(opts, f.klass)}</select></div>`;
+  }
+
+  // The class's asked fields; only the ones the user set are written (the rest stay the class's default).
+  _classSpecs(f) { return this._classes?.programs?.[f.klass] || []; }
+  _classFields(f) {
+    const specs = this._classSpecs(f);
+    if (!specs.length) return { ...f.fields };
+    return Object.fromEntries(specs.filter((spec) => spec.name in f.fields).map((spec) => [spec.name, f.fields[spec.name]]));
+  }
+
+  _fieldsHtml(f) {
+    const specs = this._classSpecs(f);
+    if (!specs.length) return `<div class="note">Bu türün alanları okunamadı; YAML olarak düzenleyebilirsin.</div>`;
+    const rows = specs.map((spec) => {
+      const k = spec.name, sel = spec.selector || {};
+      const v = k in f.fields ? f.fields[k] : spec.default;
+      const label = esc(fieldName(k));
+      if (sel.boolean !== undefined)
+        return `<label class="check"><input type="checkbox" data-cf="${esc(k)}" data-rr ${v ? "checked" : ""}>${label}</label>`;
+      if (sel.select) {
+        const opts = (sel.select.options || []).map((o) => (isObj(o) ? [esc(o.value), esc(o.label)] : [esc(o), esc(PRESET_NAMES[o] || o)]));
+        return `<div class="field"><label>${label}</label><select data-cf="${esc(k)}" data-rr>${optionsHtml(opts, esc(v))}</select></div>`;
+      }
+      if (sel.number) {
+        const n = sel.number;
+        return `<div class="field"><label>${label}</label><input type="number" data-cf="${esc(k)}" data-num min="${esc(n.min ?? "")}" max="${esc(n.max ?? "")}" step="${esc(n.step ?? 1)}" value="${esc(v ?? "")}"></div>`;
+      }
+      if (sel.time !== undefined)
+        return `<div class="field"><label>${label}</label><input type="time" data-cf="${esc(k)}" value="${esc(String(v ?? "").slice(0, 5))}"></div>`;
+      return `<div class="field"><label>${label}</label><input type="text" data-cf="${esc(k)}" value="${esc(v ?? "")}"></div>`;
+    });
+    return `<div class="field"><label>Ayarlar</label><div class="form" style="gap:6px">${rows.join("")}</div>
+      <div class="note">Tür, odada ışığın, ısıtmanın, perdenin ve tuşların ne yapacağını belirler; burada yalnızca onun sorduğu seçimler var. Değiştirmediğin seçim türün varsayılanı kalır.</div></div>`;
   }
 
   _timelessNoteHtml(f) {
