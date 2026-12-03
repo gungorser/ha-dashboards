@@ -33,7 +33,7 @@
 // editor of a class program lists them under "Zamanlar" first (title, days, start – end; each
 // opens in a dialog, "+ Zaman ekle" adds one) and saves each as its own entry named
 // "<name> · <title>". Rooms and devices use Home Assistant's target picker (ha-selector) when the
-// frontend has it, else the card's own buttons. A field may depend on a checkbox (FIELD_DEPENDS).
+// frontend has it, else the card's own buttons. A field may depend on others (visibility).
 // The integration checks every save: an unreadable entry or one that conflicts with an
 // overlapping entry on an entity is refused, and its message is shown in the editor.
 //
@@ -63,7 +63,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "3.4.0";
+const VERSION = "3.5.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -207,8 +207,10 @@ const CLASS_NAMES = { bedroom: "Yatak odası (uyku)", livingroom: "Oturma odası
 const fieldName = (k) => FIELD_NAMES[k] || k;
 // A program name as gungors matches it: case and accents ignored (same-name class entries
 // are one instance with several timings).
-// A field shown only while another (a checkbox) is on.
-const FIELD_DEPENDS = { deepsleep_hours: "deepsleep_heat", deepsleep_preset: "deepsleep_heat", preheat_rate: "preheat" };
+// A field's `visibility: {field: value | [values]}` (from the class YAML): shown only while the
+// other fields have those values.
+const isVisible = (spec, value) =>
+  Object.entries(spec.visibility || {}).every(([k, want]) => (Array.isArray(want) ? want : [want]).includes(value(k)));
 // A timing's title rides in its entry's name: "Salon · mamadag" (gungors groups by "Salon").
 const TITLE_SEP = " · ";
 const splitSummary = (s) => {
@@ -1748,7 +1750,7 @@ class GungorsProgramCard extends HTMLElement {
     const specs = this._classSpecs(f);
     if (!specs.length) return `<div class="note">Bu türün alanları okunamadı; YAML olarak düzenleyebilirsin.</div>`;
     const value = (k) => (k in f.fields ? f.fields[k] : specs.find((x) => x.name === k)?.default);
-    const rows = specs.filter((spec) => !FIELD_DEPENDS[spec.name] || value(FIELD_DEPENDS[spec.name])).map((spec) => {
+    const rows = specs.filter((spec) => isVisible(spec, value)).map((spec) => {
       const k = spec.name, sel = spec.selector || {};
       const v = k in f.fields ? f.fields[k] : spec.default;
       const label = esc(spec.label || fieldName(k));
@@ -1841,7 +1843,7 @@ class GungorsProgramCard extends HTMLElement {
       e.stopPropagation();
       const v = e.detail?.value;
       if (v === undefined || v === null || v === "") delete f.fields[k]; else f.fields[k] = v;
-      if (Object.values(FIELD_DEPENDS).includes(k)) this._render();
+      if (this._classSpecs(f).some((x) => x.visibility && k in x.visibility)) this._render();
     });
     return el;
   }
