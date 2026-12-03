@@ -63,7 +63,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "3.3.1";
+const VERSION = "3.4.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -195,7 +195,8 @@ const SUN_NAMES = { sunrise: "Gün doğumu", sunset: "Gün batımı" };
 const FIELD_NAMES = {
   wakeup_time: "Uyanma", kaan_sleep_time: "Kaan uyku", parents_sleep_time: "Ebeveyn uyku", back_home_time: "Eve dönüş",
   heat: "Isıtma", light: "Işık", nightlight: "Gece lambası", coverlight: "Perde aralık kalsın",
-  edgeheat: "Derin uyku ısıtma", edge_hours: "Baş / son kaç saat", edge_heat: "Baş / son ısı",
+  deepsleep_heat: "Derin uyku ısıtma", deepsleep_hours: "Baş / son kaç saat", deepsleep_preset: "Baş / son ısı",
+  preheat: "Ön ısıtma", preheat_rate: "Isıtma hızı (°C/saat)",
   season: "Mevsim",
 };
 const PRESET_NAMES = {
@@ -207,7 +208,7 @@ const fieldName = (k) => FIELD_NAMES[k] || k;
 // A program name as gungors matches it: case and accents ignored (same-name class entries
 // are one instance with several timings).
 // A field shown only while another (a checkbox) is on.
-const FIELD_DEPENDS = { edge_hours: "edgeheat", edge_heat: "edgeheat", preheat_rate: "preheat" };
+const FIELD_DEPENDS = { deepsleep_hours: "deepsleep_heat", deepsleep_preset: "deepsleep_heat", preheat_rate: "preheat" };
 // A timing's title rides in its entry's name: "Salon · mamadag" (gungors groups by "Salon").
 const TITLE_SEP = " · ";
 const splitSummary = (s) => {
@@ -445,7 +446,10 @@ function parseClassProgram(d) {
   if (!Array.isArray(target) || !target.length) return null;
   const fields = d.fields === undefined || d.fields === null ? {} : d.fields;
   if (!isObj(fields)) return null;
-  return { klass: d.class.trim(), target, fields: { ...fields }, rules: {}, ...sun };
+  // fields renamed in gungors 3.3 (entries written before still read)
+  const legacy = { edgeheat: "deepsleep_heat", edge_hours: "deepsleep_hours", edge_heat: "deepsleep_preset" };
+  const named = Object.fromEntries(Object.entries(fields).map(([k, v]) => [legacy[k] || k, v]));
+  return { klass: d.class.trim(), target, fields: named, rules: {}, ...sun };
 }
 function dumpClassProgram(klass, target, fields, sun = {}) {
   const out = [`class: ${yamlScalarText(klass)}`, `target: ${yamlScalarText(target)}`];
@@ -1173,6 +1177,11 @@ class GungorsProgramCard extends HTMLElement {
     this._act(() => this._calWS("update", msg), "Bitirilemedi");
   }
 
+  // The sync button: bring the program's devices to its defaults (the class's on_sync).
+  _sync(ev) {
+    this._act(() => this._svc("sync_program", { uid: ev.timeless ? ev.run : ev.uid }), "Senkronlanamadı");
+  }
+
   _pause(ev, resume) {
     this._act(() => this._svc(resume ? "resume_program" : "pause_program", { uid: ev.timeless ? ev.run : ev.uid }),
       resume ? "Devam ettirilemedi" : "Duraklatılamadı");
@@ -1259,6 +1268,7 @@ class GungorsProgramCard extends HTMLElement {
       },
       pause: (el) => this._pause(this._find(el.dataset.k), false),
       resume: (el) => this._pause(this._find(el.dataset.k), true),
+      sync: (el) => this._sync(this._find(el.dataset.k)),
       prev: nav("prev"), next: nav("next"), today: nav("today"),
       view: (el) => this._setView(el.dataset.v),
       openday: (el) => this._setView("day", el.dataset.d),
@@ -1459,6 +1469,7 @@ class GungorsProgramCard extends HTMLElement {
     let buttons = ib("pin", p.pinned ? "mdi:pin" : "mdi:pin-outline", p.pinned ? "Sabitlemeyi kaldır" : "Üste sabitle", p.pinned ? "pinned" : "");
     if (on) {
       buttons += p.state === "paused" ? ib("resume", "mdi:play", "Devam ettir") : ib("pause", "mdi:pause", p.state === "preheating" ? "Ön ısıtmayı durdur (programı duraklat)" : "Duraklat");
+      if (p.state === "running" && p._p?.klass) buttons += ib("sync", "mdi:sync", "Evi bu programa senkronla (elle yapılanları ezer)");
       if (!ahead) buttons += ib("end", "mdi:stop", p.timeless ? "Durdur" : "Şimdi bitir");
     } else if (p.timeless) {
       buttons += ib("play", "mdi:play", p.state === "scheduled" ? "Başlangıcı değiştir" : "Başlat");
