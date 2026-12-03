@@ -63,7 +63,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "3.3.0";
+const VERSION = "3.3.1";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -207,7 +207,7 @@ const fieldName = (k) => FIELD_NAMES[k] || k;
 // A program name as gungors matches it: case and accents ignored (same-name class entries
 // are one instance with several timings).
 // A field shown only while another (a checkbox) is on.
-const FIELD_DEPENDS = { edge_hours: "edgeheat", edge_heat: "edgeheat" };
+const FIELD_DEPENDS = { edge_hours: "edgeheat", edge_heat: "edgeheat", preheat_rate: "preheat" };
 // A timing's title rides in its entry's name: "Salon · mamadag" (gungors groups by "Salon").
 const TITLE_SEP = " · ";
 const splitSummary = (s) => {
