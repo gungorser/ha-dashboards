@@ -63,7 +63,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "3.2.0";
+const VERSION = "3.3.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -1740,7 +1740,11 @@ class GungorsProgramCard extends HTMLElement {
     const rows = specs.filter((spec) => !FIELD_DEPENDS[spec.name] || value(FIELD_DEPENDS[spec.name])).map((spec) => {
       const k = spec.name, sel = spec.selector || {};
       const v = k in f.fields ? f.fields[k] : spec.default;
-      const label = esc(fieldName(k));
+      const label = esc(spec.label || fieldName(k));
+      // Home Assistant's own selector renders the field (boolean toggle, time picker, ...); the
+      // plain inputs below stay as the fallback when the frontend has none.
+      if (customElements.get("ha-selector") && Object.keys(sel).length)
+        return `<div class="field ha-field" data-k="${esc(k)}"></div>`;
       if (sel.boolean !== undefined)
         return `<label class="check"><input type="checkbox" data-cf="${esc(k)}" data-rr ${v ? "checked" : ""}>${label}</label>`;
       if (sel.select) {
@@ -1808,6 +1812,27 @@ class GungorsProgramCard extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>${this._form ? this._formHtml() : this._listHtml()}${this._dlg ? this._startHtml() : ""}${this._form && this._tdlg ? this._timingDlgHtml() : ""}</ha-card>`;
     const host = this.shadowRoot.querySelector(".ha-target");
     if (host && this._form) host.appendChild(this._targetSelector(this._form));
+    if (this._form) this.shadowRoot.querySelectorAll(".ha-field").forEach((h) => h.appendChild(this._fieldSelector(this._form, h.dataset.k)));
+  }
+
+  // A class field as Home Assistant's own selector (the field schema is Home Assistant's:
+  // name, description, required, default, selector).
+  _fieldSelector(f, k) {
+    const spec = this._classSpecs(f).find((x) => x.name === k) || {};
+    const el = document.createElement("ha-selector");
+    el.hass = this._hass;
+    el.selector = spec.selector || {};
+    el.label = spec.label || fieldName(k);
+    if (spec.description) el.helper = spec.description;
+    el.required = !!spec.required;
+    el.value = k in f.fields ? f.fields[k] : spec.default;
+    el.addEventListener("value-changed", (e) => {
+      e.stopPropagation();
+      const v = e.detail?.value;
+      if (v === undefined || v === null || v === "") delete f.fields[k]; else f.fields[k] = v;
+      if (Object.values(FIELD_DEPENDS).includes(k)) this._render();
+    });
+    return el;
   }
 
   // Home Assistant's target picker for the program's rooms and devices (gungors wrappers with
