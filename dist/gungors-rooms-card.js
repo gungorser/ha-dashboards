@@ -3,9 +3,11 @@
 // The whitelist comes from the card config (`entities`) and can be overridden per user in
 // the card's settings; the override is stored server-side in frontend user data.
 // Hidden entities cannot be added from the settings.
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 const STORE_KEY = "gungors-rooms-card";
 const INACTIVE = new Set(["off", "unavailable", "unknown"]);
+// A gungors climate whose `off` is frost protection stays "heat" but says is_off: it counts as off.
+const isOff = (st) => INACTIVE.has(st.state) || st.attributes?.is_off === true;
 const DOMAIN_META = {
   light: ["Işıklar", "mdi:lightbulb-group"],
   climate: ["Isıtma", "mdi:radiator"],
@@ -142,7 +144,7 @@ class GungorsRoomsCard extends HTMLElement {
     const out = [];
     for (const id of this._list()) {
       const st = h.states[id];
-      if (!st || INACTIVE.has(st.state)) continue;
+      if (!st || isOff(st)) continue;
       const area = this._areaOf(id);
       if (!area || !h.areas?.[area]) continue;
       const domain = id.split(".")[0];

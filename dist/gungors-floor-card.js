@@ -192,7 +192,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.49.0";
+const CARD_VERSION = "1.49.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -845,7 +845,7 @@ class GungorsFloorCard extends HTMLElement {
     }
     if (type === "climate") {
       const a = st.attributes, n = (x) => (x == null || !Number.isFinite(Number(x)) ? "-" : Number(x));
-      return [st.state || "-", a.hvac_action || "-", n(a.current_temperature), n(a.temperature)].join(" ");
+      return [a.is_off === true ? "off" : st.state || "-", a.is_off === true ? "idle" : a.hvac_action || "-", n(a.current_temperature), n(a.temperature)].join(" ");
     }
     if (type === "valve") return st.state === "open" || st.state === "opening" ? 1 : 0;
     if (isNumberEntity(e.entity)) return numberPos(st);
@@ -1530,7 +1530,7 @@ class GungorsFloorCard extends HTMLElement {
       const cur = Number(a.current_temperature), lo = Number(a.min_temp) || 5, hi = Number(a.max_temp) || 30, step = Number(a.target_temp_step) || 0.5;
       const own = Number(a.temperature);
       if (pend != null && Math.abs(own - pend) < step / 2) this._sidePending = null;
-      const t = pend != null ? pend : own, off = st.state === "off", heating = a.hvac_action === "heating";
+      const t = pend != null ? pend : own, off = st.state === "off" || a.is_off === true, heating = !off && a.hvac_action === "heating";
       const deg = (x) => (Number.isFinite(x) ? (Math.round(x * 10) / 10).toFixed(1) + "°" : "—");
       const modes = Array.isArray(a.hvac_modes) ? a.hvac_modes : ["heat", "off"];
       return { kind: "ısıtma", icon: heating ? "mdi:radiator" : off ? "mdi:radiator-off" : "mdi:radiator", color: heating ? "#ff7a45" : CLIMATE_COLOR, on: !na && !off,
