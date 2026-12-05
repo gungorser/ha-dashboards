@@ -5,7 +5,7 @@ Custom Lovelace cards for the Gungor house. Installed through HACS as a custom r
 
 | Card | Used by | What it does |
 |---|---|---|
-| `custom:gungors-rooms-card` | `unnecessary` dashboard | Lists active entities of a whitelist by domain/area and turns the selected ones off |
+| `custom:gungors-rooms-card` | `unnecessary` dashboard | Lists the whitelist entities that deviate from a baseline (Genel / Takvim, gungors `gungors/baseline`) by domain/area and brings the selected ones back to it or turns them off |
 | `custom:gungors-program-card` | `program` dashboard | The gungors program calendar (`calendar.program`): every program under folding headings Zamansız / Şu an / Gelecek / Geçmiş (pinned first; start and stop timeless ones like "Bebek uyku"), a week grid per room, an editor for an entry's targets and limits (gungors 2.0 format: min/max per axis, a choice of main colours, enforced presets), and preheat (a program with a temperature min is reached by its start: editor checkbox, list state, striped piece on the timeline) |
 | `custom:gungors-floor-card` | `floorplan-3d` dashboard | Live-lit 3D view of a floor (Blender renders + WebGL2), tap/hold like the floorplan dashboard; a TV remote (arrows, OK, back) works it too |
 | `kiosk-mode.js` (not a card) | TV (Fully Kiosk) | [NemesisRE/kiosk-mode](https://github.com/NemesisRE/kiosk-mode) v15.0.0, MIT, vendored unchanged (HACS cannot download its release assets): `?kiosk` on a dashboard URL hides the header and sidebar; without it nothing changes |
