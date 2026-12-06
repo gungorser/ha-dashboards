@@ -63,7 +63,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "3.5.0";
+const VERSION = "4.0.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -836,6 +836,7 @@ class GungorsProgramCard extends HTMLElement {
       if (!this._classes) this._classes = await this._hass.callWS({ type: "gungors/classes" }).catch(() => ({ programs: {}, house: [] }));
       this._events = events;
       this._programs = (list.programs || []).map((p) => this._programEvent(p));
+      this._defs = (await this._hass.callWS({ type: "gungors/program_defs" }).catch(() => ({ programs: [] }))).programs || [];
     } catch (err) {
       this._error = `Takvim okunamadı: ${err?.message || err?.body?.message || err}`;
       this._events = [];
@@ -1250,12 +1251,16 @@ class GungorsProgramCard extends HTMLElement {
     };
     const byKey = (run) => (el) => { const ev = this._find(el.dataset.k); if (ev) run(ev, el); };
     return {
-      new: () => this._openForm(this._newForm()),
+      new: () => this._openYaml(null),
       edit: byKey((ev) => {
-        const tl = ev.timeless ? ev : ev._p?.timeless ? this._programs.find((p) => p.timeless && p.uid === ev._p.timeless) : null;
-        if (tl) this._openForm(this._formFromTimeless(tl));
-        else if (!ev._p?.timeless) this._openForm(this._withTimings(this._formFromEvent(ev), ev)); // else: a run whose program was deleted
+        // programs are YAML since gungors 3.19: the entry opens its program
+        const name = String(ev.summary || "").split(" · ")[0].trim().toLowerCase();
+        const def = (this._defs || []).find((d) => d.on_demand === (ev._p?.timeless || ev.uid) || d.name.toLowerCase() === name);
+        if (def) this._openYaml(def);
       }),
+      ysave: () => this._saveYaml(),
+      ycancel: () => { this._yf = null; this._render(); },
+      ydelete: () => this._deleteYaml(),
       end: byKey((ev) => (ev.timeless ? this._act(() => this._svc("stop_program", { uid: ev.uid }), "Durdurulamadı") : this._endNow(ev))),
       pin: byKey((ev) => this._act(() => this._svc("pin_program", { uid: ev.uid, pinned: !ev.pinned }), "Sabitlenemedi")),
       play: byKey((ev) => this._openStart(ev)),
@@ -1325,10 +1330,53 @@ class GungorsProgramCard extends HTMLElement {
 
   _openForm(f) { this._form = f; this._tdlg = null; this._formError = null; this._render(); }
 
+  // ---------- the program as YAML (gungors 3.19) ----------
+  _openYaml(def) {
+    const sample = "name: Yeni program\nclass: bedroom\ntarget: [Bebek]\nfields: {}\nwhen:\n  - {start: \"19:30\", end: \"07:00\"}\n  # - on_demand: 3h\n";
+    this._yf = { uid: def?.uid || null, name: def?.name || "", text: def ? def.yaml : sample, error: null, busy: false };
+    this._render();
+  }
+
+  async _saveYaml() {
+    const y = this._yf;
+    y.busy = true; y.error = null; this._render();
+    try {
+      await this._svc("save_program", { yaml: y.text, ...(y.uid ? { uid: y.uid } : {}) });
+      this._yf = null;
+      await this._load();
+    } catch (e) {
+      y.busy = false; y.error = `Kaydedilemedi: ${errText(e)}`; this._render();
+    }
+  }
+
+  async _deleteYaml() {
+    const y = this._yf;
+    if (!y?.uid || !confirm(`"${y.name}" programı silinsin mi?`)) return;
+    y.busy = true; this._render();
+    try {
+      await this._svc("delete_program", { uid: y.uid });
+      this._yf = null;
+      await this._load();
+    } catch (e) {
+      y.busy = false; y.error = `Silinemedi: ${errText(e)}`; this._render();
+    }
+  }
+
+  _yamlHtml() {
+    const y = this._yf;
+    const b = y.busy ? "disabled" : "";
+    return `<div class="head"><div class="title">${esc(y.uid ? y.name : "Yeni program")}</div></div>
+      <div class="field"><textarea data-y aria-label="Program (YAML)" style="min-height:320px" ${b}>${esc(y.text)}</textarea></div>
+      <div class="hint">name, class, target, fields ve when listesi (start/end saati, days, on_demand: 3h).</div>
+      ${y.error ? `<div class="err">${esc(y.error)}</div>` : ""}
+      <div class="actions">${y.uid ? `<button class="btn danger" data-a="ydelete" ${b}>Sil</button>` : ""}<div class="right"><button class="btn" data-a="ycancel" ${b}>Vazgeç</button><button class="btn primary" data-a="ysave" ${b}>${y.busy ? "Kaydediliyor…" : "Kaydet"}</button></div></div>`;
+  }
+
   // Typing and choosing in the form. data-ri/data-rk: a rule line's field; data-f: a form field;
   // data-rr: the form is drawn again once the change is made.
   _onInput(e) {
     const el = e.target;
+    if (this._yf && "y" in el.dataset) { this._yf.text = el.value; return; }
     if (this._dlg && "d" in el.dataset) {
       // the start dialog: data-d a field, data-dr "bitince devam etsin" of a conflict
       const d = this._dlg;
@@ -1822,7 +1870,7 @@ class GungorsProgramCard extends HTMLElement {
 
   _render() {
     if (!this._config) return;
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>${this._form ? this._formHtml() : this._listHtml()}${this._dlg ? this._startHtml() : ""}${this._form && this._tdlg ? this._timingDlgHtml() : ""}</ha-card>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>${this._yf ? this._yamlHtml() : this._form ? this._formHtml() : this._listHtml()}${this._dlg ? this._startHtml() : ""}${this._form && this._tdlg ? this._timingDlgHtml() : ""}</ha-card>`;
     const host = this.shadowRoot.querySelector(".ha-target");
     if (host && this._form) host.appendChild(this._targetSelector(this._form));
     if (this._form) this.shadowRoot.querySelectorAll(".ha-field").forEach((h) => h.appendChild(this._fieldSelector(this._form, h.dataset.k)));
