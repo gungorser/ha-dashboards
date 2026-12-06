@@ -63,7 +63,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "4.0.0";
+const VERSION = "4.1.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -80,6 +80,7 @@ const ATTRS = {
 const OPS = [["eq", "="], ["min", "≥"], ["max", "≤"]];
 const DOMAIN_NAMES = { light: "Işık", climate: "Isıtma", cover: "Perde" };
 const DOMAINS = Object.keys(DOMAIN_NAMES);
+const DAYS_YAML = [["mon", "Pzt"], ["tue", "Sal"], ["wed", "Çar"], ["thu", "Per"], ["fri", "Cum"], ["sat", "Cmt"], ["sun", "Paz"]];
 const WD = [["MO", "Pzt"], ["TU", "Sal"], ["WE", "Çar"], ["TH", "Per"], ["FR", "Cum"], ["SA", "Cmt"], ["SU", "Paz"]];
 const REPEAT_MODES = [["none", "Tekrar yok"], ["daily", "Her gün"], ["weekly", "Haftanın belirli günleri"], ["custom", "Özel (RRULE)"]];
 const TIME_MODES = [["time", "Saat"], ["sunrise", "Gün doğumu"], ["sunset", "Gün batımı"]];
@@ -1259,7 +1260,11 @@ class GungorsProgramCard extends HTMLElement {
         if (def) this._openYaml(def);
       }),
       ysave: () => this._saveYaml(),
-      ycancel: () => { this._yf = null; this._render(); },
+      ycancel: () => { this._yf = null; this._form = null; this._render(); },
+      ytab: (el) => this._setTab(el.dataset.v),
+      wadd: () => { this._yf.f.when.push({ start: "", end: "", days: [] }); this._render(); },
+      wdel: (el) => { this._yf.f.when.splice(+el.dataset.i, 1); this._render(); },
+      wday: (el) => { const w = this._yf.f.when[+el.dataset.i]; w.days = toggle(w.days, el.dataset.d); this._render(); },
       ydelete: () => this._deleteYaml(),
       end: byKey((ev) => (ev.timeless ? this._act(() => this._svc("stop_program", { uid: ev.uid }), "Durdurulamadı") : this._endNow(ev))),
       pin: byKey((ev) => this._act(() => this._svc("pin_program", { uid: ev.uid, pinned: !ev.pinned }), "Sabitlenemedi")),
@@ -1330,19 +1335,78 @@ class GungorsProgramCard extends HTMLElement {
 
   _openForm(f) { this._form = f; this._tdlg = null; this._formError = null; this._render(); }
 
-  // ---------- the program as YAML (gungors 3.19) ----------
-  _openYaml(def) {
+  // ---------- the program: a form and its YAML (gungors 3.19+) ----------
+  // The form (name, type, rooms, the type's settings, timings, on demand) and the YAML are two
+  // views of one program: switching tabs converts one into the other (the YAML is parsed by
+  // gungors/program_parse, the form writes it). A program the form can't show stays YAML.
+  async _openYaml(def) {
     const sample = "name: Yeni program\nclass: bedroom\ntarget: [Bebek]\nfields: {}\nwhen:\n  - {start: \"19:30\", end: \"07:00\"}\n  # - on_demand: 3h\n";
-    this._yf = { uid: def?.uid || null, name: def?.name || "", text: def ? def.yaml : sample, error: null, busy: false };
+    const classes = Object.keys(this._classes?.programs || {});
+    const yf = { uid: def?.uid || null, name: def?.name || "", text: def ? def.yaml : sample, tab: "yaml", f: null, error: null, busy: false };
+    this._yf = yf;
+    if (def) {
+      await this._toForm(yf);
+      if (yf.tab !== "form") yf.error = null;
+    } else if (classes.length) {
+      yf.f = { pf: true, summary: "", klass: classes[0], targets: [], fields: {}, when: [{ start: "19:30", end: "07:00", days: [] }], onDemand: "" };
+      yf.tab = "form";
+    }
+    this._form = yf.tab === "form" ? yf.f : null;
+    this._render();
+  }
+
+  // The YAML text into the form; on a problem the YAML tab stays and says why.
+  async _toForm(yf) {
+    try {
+      const r = await this._hass.callWS({ type: "gungors/program_parse", yaml: yf.text });
+      if (!r.form) { yf.error = "Bu program formda gösterilemiyor (YAML olarak düzenle)."; yf.tab = "yaml"; return; }
+      let target = r.target ?? [];
+      if (isObj(target)) target = [].concat(target.area_id || [], target.entity_id || []);
+      if (typeof target === "string") target = [target];
+      yf.f = {
+        pf: true, summary: r.name, klass: r.class, targets: this._formTargets(target), fields: { ...(r.fields || {}) },
+        when: r.when.filter((w) => !("on_demand" in w)).map((w) => ({ start: w.start, end: w.end, days: [...(w.days || [])] })),
+        onDemand: (r.when.find((w) => "on_demand" in w) || {}).on_demand || "",
+      };
+      yf.tab = "form"; yf.error = null;
+    } catch (e) {
+      yf.error = `YAML okunamadı: ${errText(e)}`; yf.tab = "yaml";
+    }
+  }
+
+  _formYaml(f) {
+    const target = f.targets.map((t) => (isEntity(t) ? t : this._areaName(t)));
+    const lines = [`name: ${JSON.stringify(f.summary.trim())}`, `class: ${f.klass}`, `target: ${JSON.stringify(target)}`, `fields: ${JSON.stringify(this._classFields(f))}`, "when:"];
+    for (const w of f.when) lines.push(`  - {start: ${JSON.stringify(String(w.start).trim())}, end: ${JSON.stringify(String(w.end).trim())}${w.days.length ? `, days: [${w.days.join(", ")}]` : ""}}`);
+    if (f.onDemand.trim()) lines.push(`  - on_demand: ${JSON.stringify(f.onDemand.trim())}`);
+    return lines.join("\n") + "\n";
+  }
+
+  async _setTab(tab) {
+    const y = this._yf;
+    if (!y || y.tab === tab || y.busy) return;
+    if (tab === "yaml") {
+      if (y.f) y.text = this._formYaml(y.f);
+      y.tab = "yaml"; y.error = null;
+    } else {
+      await this._toForm(y);
+    }
+    this._form = y.tab === "form" ? y.f : null;
     this._render();
   }
 
   async _saveYaml() {
     const y = this._yf;
+    if (y.tab === "form") {
+      if (!y.f.summary.trim()) { y.error = "Programa bir ad ver."; this._render(); return; }
+      if (!y.f.targets.length) { y.error = "En az bir oda ya da cihaz seç."; this._render(); return; }
+      if (!y.f.when.length && !y.f.onDemand.trim()) { y.error = "En az bir zaman ya da isteğe bağlı süre ekle."; this._render(); return; }
+      y.text = this._formYaml(y.f);
+    }
     y.busy = true; y.error = null; this._render();
     try {
       await this._svc("save_program", { yaml: y.text, ...(y.uid ? { uid: y.uid } : {}) });
-      this._yf = null;
+      this._yf = null; this._form = null;
       await this._load();
     } catch (e) {
       y.busy = false; y.error = `Kaydedilemedi: ${errText(e)}`; this._render();
@@ -1355,7 +1419,7 @@ class GungorsProgramCard extends HTMLElement {
     y.busy = true; this._render();
     try {
       await this._svc("delete_program", { uid: y.uid });
-      this._yf = null;
+      this._yf = null; this._form = null;
       await this._load();
     } catch (e) {
       y.busy = false; y.error = `Silinemedi: ${errText(e)}`; this._render();
@@ -1365,11 +1429,35 @@ class GungorsProgramCard extends HTMLElement {
   _yamlHtml() {
     const y = this._yf;
     const b = y.busy ? "disabled" : "";
+    const tab = (id, label) => `<button class="day ${y.tab === id ? "on" : ""}" data-a="ytab" data-v="${id}" ${b}>${label}</button>`;
+    const tabs = y.f || y.tab === "yaml" ? `<div class="days" style="margin-bottom:8px">${tab("form", "Form")}${tab("yaml", "YAML")}</div>` : "";
+    const body = y.tab === "form" ? this._programFormHtml(y.f) : `<div class="field"><textarea data-y aria-label="Program (YAML)" style="min-height:320px" ${b}>${esc(y.text)}</textarea></div>
+      <div class="hint">name, class, target, fields ve when listesi (start/end saati, days, on_demand: 3h).</div>`;
     return `<div class="head"><div class="title">${esc(y.uid ? y.name : "Yeni program")}</div></div>
-      <div class="field"><textarea data-y aria-label="Program (YAML)" style="min-height:320px" ${b}>${esc(y.text)}</textarea></div>
-      <div class="hint">name, class, target, fields ve when listesi (start/end saati, days, on_demand: 3h).</div>
+      ${tabs}${body}
       ${y.error ? `<div class="err">${esc(y.error)}</div>` : ""}
       <div class="actions">${y.uid ? `<button class="btn danger" data-a="ydelete" ${b}>Sil</button>` : ""}<div class="right"><button class="btn" data-a="ycancel" ${b}>Vazgeç</button><button class="btn primary" data-a="ysave" ${b}>${y.busy ? "Kaydediliyor…" : "Kaydet"}</button></div></div>`;
+  }
+
+  // The form tab: name, type, rooms and devices, the type's settings, then the timings.
+  _programFormHtml(f) {
+    const times = ["sunrise", "sunset", ...Object.keys(this._houseTimes())];
+    const rows = f.when.map((w, i) => `<div class="cf" style="align-items:flex-start"><div style="flex:1;min-width:0">
+        <div class="grid2">
+          <div class="field"><label>Başlangıç</label><input type="text" list="gp-times" data-wi="${i}" data-wk="start" value="${esc(w.start)}" placeholder="19:30 ya da sunset-30m"></div>
+          <div class="field"><label>Bitiş</label><input type="text" list="gp-times" data-wi="${i}" data-wk="end" value="${esc(w.end)}" placeholder="07:00 ya da wakeup_time"></div></div>
+        <div class="days" style="margin-top:6px">${DAYS_YAML.map(([d, l]) => `<button class="day ${w.days.includes(d) ? "on" : ""}" data-a="wday" data-i="${i}" data-d="${d}">${l}</button>`).join("")}</div>
+        <div class="note">${w.days.length ? "Seçili günlerde." : "Her gün (gün seçilmedi)."}</div></div>
+        <button class="x" data-a="wdel" data-i="${i}" aria-label="Zamanı sil">×</button></div>`).join("");
+    return `<div class="form">
+      <div class="field"><label>Ad</label><input type="text" data-f="summary" value="${esc(f.summary)}" placeholder="ör. Kaan uyku"></div>
+      ${this._classSelectHtml(f)}${this._targetsHtml(f)}${this._fieldsHtml(f)}
+      <div class="field"><label>Zamanlar</label>${rows || `<div class="note">Zaman yok: program yalnızca isteğe bağlı çalışır.</div>`}
+        <button class="btn small" data-a="wadd" style="margin-top:6px">+ Zaman ekle</button>
+        <datalist id="gp-times">${times.map((t) => `<option value="${esc(t)}"></option>`).join("")}</datalist></div>
+      <div class="field"><label>İsteğe bağlı süre (manual)</label><input type="text" data-od value="${esc(f.onDemand)}" placeholder="ör. 3h (boş: isteğe bağlı çalışma yok)">
+        <div class="note">Seçimde "manual" seçilince ya da tuşla başlatılınca program bu süre çalışır.</div></div>
+    </div>`;
   }
 
   // Typing and choosing in the form. data-ri/data-rk: a rule line's field; data-f: a form field;
@@ -1377,6 +1465,8 @@ class GungorsProgramCard extends HTMLElement {
   _onInput(e) {
     const el = e.target;
     if (this._yf && "y" in el.dataset) { this._yf.text = el.value; return; }
+    if (this._yf?.f && "wi" in el.dataset) { this._yf.f.when[+el.dataset.wi][el.dataset.wk] = el.value; return; }
+    if (this._yf?.f && "od" in el.dataset) { this._yf.f.onDemand = el.value; return; }
     if (this._dlg && "d" in el.dataset) {
       // the start dialog: data-d a field, data-dr "bitince devam etsin" of a conflict
       const d = this._dlg;
@@ -1410,6 +1500,8 @@ class GungorsProgramCard extends HTMLElement {
     if (k === "addEntity") {
       // "Cihaz ekle…": the chosen entity becomes a target, the select goes back to its prompt
       if (el.value && !f.targets.includes(el.value)) f.targets.push(el.value);
+    } else if (k === "klass" && f.pf) {
+      if (f.klass !== el.value) { f.klass = el.value; f.fields = {}; }
     } else if (k === "klass" && !inTiming) {
       this._switchKind(f, el.value);
     } else f[k] = el.type === "checkbox" ? el.checked : el.value;
@@ -1781,7 +1873,7 @@ class GungorsProgramCard extends HTMLElement {
   _classSelectHtml(f) {
     const classes = Object.keys(this._classes?.programs || {});
     if (!classes.length && !f.klass) return "";
-    const opts = [...classes.map((c) => [c, CLASS_NAMES[c] || c]), ["", "Kurallar (eski biçim)"]];
+    const opts = [...classes.map((c) => [c, CLASS_NAMES[c] || c]), ...(f.pf ? [] : [["", "Kurallar (eski biçim)"]])];
     if (f.klass && !classes.includes(f.klass)) opts.unshift([f.klass, `${f.klass} (bulunamadı)`]);
     return `<div class="field"><label>Tür</label><select data-f="klass" data-rr aria-label="Tür">${optionsHtml(opts, f.klass)}</select></div>`;
   }
