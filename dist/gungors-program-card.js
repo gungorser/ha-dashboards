@@ -63,7 +63,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "4.1.0";
+const VERSION = "4.1.1";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -436,7 +436,7 @@ function parseProgram(raw) {
 }
 // A class program (gungors 3): `class`, `target`, `fields`, optional start / end.
 function parseClassProgram(d) {
-  if (Object.keys(d).some((k) => !["class", "target", "fields", "start", "end"].includes(k))) return null;
+  if (Object.keys(d).some((k) => !["class", "target", "fields", "start", "end", "on_demand", "timeless"].includes(k))) return null;
   if (typeof d.class !== "string" || !d.class.trim()) return null;
   const sun = {};
   for (const k of ["start", "end"]) {
