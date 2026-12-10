@@ -37,20 +37,16 @@
 // The integration checks every save: an unreadable entry or one that conflicts with an
 // overlapping entry on an entity is refused, and its message is shown in the editor.
 //
-// View: every program (gungors websocket `gungors/programs`) under four headings, each folds
-// away (remembered per browser): "Zamansız" (timeless ones), "Şu an" (running, paused or
-// preheating now), "Gelecek" (by the next start) and "Geçmiş" (ended, folded at first). Pinned
-// ones (gungors.pin_program, shared by everyone) come first under their heading.
-// A running one has pause / resume (gungors.pause_program /
-// resume_program) and stop (a timed one: the running occurrence ends now; a timeless one:
-// gungors.stop_program). A timeless program (no time of its own, e.g. "Bebek uyku", kept by
-// gungors: save_timeless_program / delete_timeless_program; "Zamansız" in the editor, which also
-// turns an entry into one and back) starts with play: a dialog asks when (now or a date and
-// time) and how long (24 h by default), and lists the timed programs the run would pause
-// (websocket `gungors/conflicts`). While it runs it pauses them, and each comes back when it
-// ends unless "Bitince devam etsin" is cleared for it in the dialog (gungors.start_program
-// `start`, `duration`, `no_resume`). A run waiting for its start is listed first under
-// Zamansız (after the pinned ones); play sets it again, stop cancels it. Below, a timeline of the week or of one day (Hafta / Gün), one row per room with a program in
+// View: every program (gungors websocket `gungors/programs`) under three headings, each folds
+// away (remembered per browser): "Şu an" (running, paused or preheating now), "Gelecek" (by the
+// next start; also a program without timings, which only runs when started) and "Geçmiş" (ended,
+// folded at first). Pinned ones (gungors.pin_program, shared by everyone) come first under their
+// heading. A running one has pause / resume (gungors.pause_program / resume_program) and stop (a
+// timed one: the running occurrence ends now; one started by hand: gungors.stop_program). Every
+// program can be started with play (gungors 4.0: a program has no "timeless" kind): a dialog asks
+// when (now or a date and time) and how long (3 h by default); gungors.start_program `start`,
+// `duration`. A run waiting for its start is listed with its program; play sets it again, stop
+// cancels it. Below, a timeline of the week or of one day (Hafta / Gün), one row per room with a program in
 // that range (an entity target without an area gets its own row). Each occurrence is one bar
 // from its start to its end, also across midnight; overlapping ones stack. Tap a bar to edit
 // it, a day in the week header to open that day; "Yeni" adds an entry.
@@ -63,7 +59,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "4.1.1";
+const VERSION = "4.2.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -84,8 +80,10 @@ const DAYS_YAML = [["mon", "Pzt"], ["tue", "Sal"], ["wed", "Çar"], ["thu", "Per
 const WD = [["MO", "Pzt"], ["TU", "Sal"], ["WE", "Çar"], ["TH", "Per"], ["FR", "Cum"], ["SA", "Cmt"], ["SU", "Paz"]];
 const REPEAT_MODES = [["none", "Tekrar yok"], ["daily", "Her gün"], ["weekly", "Haftanın belirli günleri"], ["custom", "Özel (RRULE)"]];
 const TIME_MODES = [["time", "Saat"], ["sunrise", "Gün doğumu"], ["sunset", "Gün batımı"]];
-// Run lengths offered when a timeless program starts (minutes).
-const DURATIONS = [[30, "30 dk"], [60, "1 sa"], [120, "2 sa"], [240, "4 sa"], [480, "8 sa"], [720, "12 sa"], [1440, "24 sa"]];
+// Run lengths offered when a program is started by hand (minutes).
+const DURATIONS = [[30, "30 dk"], [60, "1 sa"], [120, "2 sa"], [180, "3 sa"], [240, "4 sa"], [480, "8 sa"], [720, "12 sa"], [1440, "24 sa"]];
+// A program without timings (`when` empty): it only runs when started (gungors 4.0).
+const noTimings = (p) => p.timings === false;
 // The main colours a colour rule picks from (Home Assistant colour names, as gungors).
 const COLORS = [["red", [255, 0, 0], "Kırmızı"], ["orange", [255, 165, 0], "Turuncu"], ["yellow", [255, 255, 0], "Sarı"],
   ["green", [0, 128, 0], "Yeşil"], ["cyan", [0, 255, 255], "Camgöbeği"], ["blue", [0, 0, 255], "Mavi"],
@@ -893,18 +891,6 @@ class GungorsProgramCard extends HTMLElement {
     };
   }
 
-  // A timeless program's form (no times; kept by gungors, not in the calendar).
-  _formFromTimeless(p) {
-    const prog = parseProgram(p.description);
-    const fields = prog ? this._programFields(prog) : { targets: [], lines: [] };
-    return {
-      ...this._newForm(), timeless: true, orig: { uid: p.uid, timeless: true }, summary: p.summary || "",
-      targets: fields.targets, lines: fields.lines, klass: fields.klass || "", fields: fields.fields || {},
-      timings: fields.klass ? [] : null, removed: [],
-      rawMode: !prog, rawBad: !prog, rawDesc: p.description || "",
-    };
-  }
-
   _formFromEvent(ev) {
     const tz = this._tz;
     const allDay = !ev.start.dateTime;
@@ -1183,57 +1169,42 @@ class GungorsProgramCard extends HTMLElement {
 
   // The sync button: bring the program's devices to its defaults (the class's on_sync).
   _sync(ev) {
-    this._act(() => this._svc("sync_program", { uid: ev.timeless ? ev.run : ev.uid }), "Senkronlanamadı");
+    this._act(() => this._svc("sync_program", { uid: noTimings(ev) ? ev.run : ev.uid }), "Senkronlanamadı");
   }
 
   _pause(ev, resume) {
-    this._act(() => this._svc(resume ? "resume_program" : "pause_program", { uid: ev.timeless ? ev.run : ev.uid }),
+    this._act(() => this._svc(resume ? "resume_program" : "pause_program", { uid: noTimings(ev) ? ev.run : ev.uid }),
       resume ? "Devam ettirilemedi" : "Duraklatılamadı");
   }
 
-  // ---------- start dialog (timeless programs) ----------
+  // The program (its YAML record, `gungors/program_defs`) a list row belongs to.
+  _defOf(ev) {
+    const name = String(ev.summary || "").split(" · ")[0].trim().toLowerCase();
+    return (this._defs || []).find((d) => d.uid === ev.uid || d.name.toLowerCase() === name);
+  }
+
+  // ---------- start dialog (a program started by hand) ----------
   _openStart(p) {
     const at = partsInTz(new Date(Date.now() + 36e5), this._tz);
     this._dlg = {
       uid: p.uid, summary: p.summary || "", mode: "now",
-      date: at.date, time: `${at.time.slice(0, 2)}:00`, minutes: 1440,
-      conflicts: null, resume: {}, error: null, busy: false, seq: 0,
+      date: at.date, time: `${at.time.slice(0, 2)}:00`, minutes: 180,
+      error: null, busy: false,
     };
     this._render();
-    this._loadConflicts();
   }
 
   // The chosen start (Date), or null for now.
   _dlgStart(d) { return d.mode === "at" && d.date && d.time ? new Date(zonedIso(d.date, d.time, this._tz)) : null; }
   _dlgDuration(d) { return { hours: Math.floor(d.minutes / 60), minutes: d.minutes % 60 }; }
 
-  // What the run would pause, again whenever the start or the length changes.
-  async _loadConflicts() {
-    const d = this._dlg;
-    if (!d) return;
-    const seq = ++d.seq;
-    const msg = { type: "gungors/conflicts", uid: d.uid, duration: this._dlgDuration(d) };
-    const start = this._dlgStart(d);
-    if (start) msg.start = start.toISOString();
-    d.conflicts = null;
-    this._render();
-    let list;
-    try { list = (await this._hass.callWS(msg)).conflicts || []; } catch (e) { list = []; d.error = `Çakışmalar okunamadı: ${errText(e)}`; }
-    if (this._dlg !== d || d.seq !== seq) return; // closed, or asked again meanwhile
-    d.conflicts = list;
-    for (const c of list) if (!(c.uid in d.resume)) d.resume[c.uid] = true;
-    this._render();
-  }
-
-  _startTimeless() {
+  _startProgram() {
     const d = this._dlg;
     const start = this._dlgStart(d);
     if (d.mode === "at" && !start) { d.error = "Başlangıç tarihini ve saatini gir."; this._render(); return; }
     if (start && start <= new Date()) { d.error = "Başlangıç geçmişte kaldı: ileri bir saat seç ya da Şimdi."; this._render(); return; }
     const data = { uid: d.uid, duration: this._dlgDuration(d) };
     if (start) data.start = start.toISOString();
-    const noResume = (d.conflicts || []).map((c) => c.uid).filter((uid) => d.resume[uid] === false);
-    if (noResume.length) data.no_resume = [...new Set(noResume)];
     d.busy = true; d.error = null; this._render();
     this._svc("start_program", data).then(() => { this._dlg = null; return this._load(); }, (e) => {
       d.busy = false; d.error = `Başlatılamadı: ${errText(e)}`; this._render();
@@ -1255,8 +1226,7 @@ class GungorsProgramCard extends HTMLElement {
       new: () => this._openYaml(null),
       edit: byKey((ev) => {
         // programs are YAML since gungors 3.19: the entry opens its program
-        const name = String(ev.summary || "").split(" · ")[0].trim().toLowerCase();
-        const def = (this._defs || []).find((d) => d.on_demand === (ev._p?.timeless || ev.uid) || d.name.toLowerCase() === name);
+        const def = this._defOf(ev);
         if (def) this._openYaml(def);
       }),
       ysave: () => this._saveYaml(),
@@ -1266,13 +1236,13 @@ class GungorsProgramCard extends HTMLElement {
       wdel: (el) => { this._yf.f.when.splice(+el.dataset.i, 1); this._render(); },
       wday: (el) => { const w = this._yf.f.when[+el.dataset.i]; w.days = toggle(w.days, el.dataset.d); this._render(); },
       ydelete: () => this._deleteYaml(),
-      end: byKey((ev) => (ev.timeless ? this._act(() => this._svc("stop_program", { uid: ev.uid }), "Durdurulamadı") : this._endNow(ev))),
+      end: byKey((ev) => (noTimings(ev) || ev.run ? this._act(() => this._svc("stop_program", { uid: this._defOf(ev)?.uid || ev.uid }), "Durdurulamadı") : this._endNow(ev))),
       pin: byKey((ev) => this._act(() => this._svc("pin_program", { uid: ev.uid, pinned: !ev.pinned }), "Sabitlenemedi")),
-      play: byKey((ev) => this._openStart(ev)),
-      dmode: (el) => { this._dlg.mode = el.dataset.v; this._dlg.error = null; this._loadConflicts(); },
-      dlen: (el) => { this._dlg.minutes = +el.dataset.m; this._loadConflicts(); },
+      play: byKey((ev) => this._openStart({ ...ev, uid: this._defOf(ev)?.uid || ev.uid })),
+      dmode: (el) => { this._dlg.mode = el.dataset.v; this._dlg.error = null; this._render(); },
+      dlen: (el) => { this._dlg.minutes = +el.dataset.m; this._render(); },
       dclose: (el, e) => { if (el.classList.contains("dlg-bg") && e.target !== el) return; this._dlg = null; this._render(); },
-      dgo: () => this._startTimeless(),
+      dgo: () => this._startProgram(),
       fold: (el) => {
         this._folded = toggle(this._folded, el.dataset.s);
         try { localStorage.setItem("gungors-program-folded", JSON.stringify(this._folded)); } catch (_) { /* per-browser convenience only */ }
@@ -1336,11 +1306,11 @@ class GungorsProgramCard extends HTMLElement {
   _openForm(f) { this._form = f; this._tdlg = null; this._formError = null; this._render(); }
 
   // ---------- the program: a form and its YAML (gungors 3.19+) ----------
-  // The form (name, type, rooms, the type's settings, timings, on demand) and the YAML are two
+  // The form (name, type, rooms, the type's settings, timings) and the YAML are two
   // views of one program: switching tabs converts one into the other (the YAML is parsed by
   // gungors/program_parse, the form writes it). A program the form can't show stays YAML.
   async _openYaml(def) {
-    const sample = "name: Yeni program\nclass: bedroom\ntarget: [Bebek]\nfields: {}\nwhen:\n  - {start: \"19:30\", end: \"07:00\"}\n  # - on_demand: 3h\n";
+    const sample = "name: Yeni program\nclass: bedroom\ntarget: [Bebek]\nfields: {}\nwhen:\n  - {start: \"19:30\", end: \"07:00\"}\n";
     const classes = Object.keys(this._classes?.programs || {});
     const yf = { uid: def?.uid || null, name: def?.name || "", text: def ? def.yaml : sample, tab: "yaml", f: null, error: null, busy: false };
     this._yf = yf;
@@ -1348,7 +1318,7 @@ class GungorsProgramCard extends HTMLElement {
       await this._toForm(yf);
       if (yf.tab !== "form") yf.error = null;
     } else if (classes.length) {
-      yf.f = { pf: true, summary: "", klass: classes[0], targets: [], fields: {}, when: [{ start: "19:30", end: "07:00", days: [] }], onDemand: "" };
+      yf.f = { pf: true, summary: "", klass: classes[0], targets: [], fields: {}, when: [{ start: "19:30", end: "07:00", days: [] }] };
       yf.tab = "form";
     }
     this._form = yf.tab === "form" ? yf.f : null;
@@ -1365,8 +1335,7 @@ class GungorsProgramCard extends HTMLElement {
       if (typeof target === "string") target = [target];
       yf.f = {
         pf: true, summary: r.name, klass: r.class, targets: this._formTargets(target), fields: { ...(r.fields || {}) },
-        when: r.when.filter((w) => !("on_demand" in w)).map((w) => ({ start: w.start, end: w.end, days: [...(w.days || [])] })),
-        onDemand: (r.when.find((w) => "on_demand" in w) || {}).on_demand || "",
+        when: r.when.map((w) => ({ start: w.start, end: w.end, days: [...(w.days || [])] })),
       };
       yf.tab = "form"; yf.error = null;
     } catch (e) {
@@ -1378,7 +1347,6 @@ class GungorsProgramCard extends HTMLElement {
     const target = f.targets.map((t) => (isEntity(t) ? t : this._areaName(t)));
     const lines = [`name: ${JSON.stringify(f.summary.trim())}`, `class: ${f.klass}`, `target: ${JSON.stringify(target)}`, `fields: ${JSON.stringify(this._classFields(f))}`, "when:"];
     for (const w of f.when) lines.push(`  - {start: ${JSON.stringify(String(w.start).trim())}, end: ${JSON.stringify(String(w.end).trim())}${w.days.length ? `, days: [${w.days.join(", ")}]` : ""}}`);
-    if (f.onDemand.trim()) lines.push(`  - on_demand: ${JSON.stringify(f.onDemand.trim())}`);
     return lines.join("\n") + "\n";
   }
 
@@ -1400,7 +1368,6 @@ class GungorsProgramCard extends HTMLElement {
     if (y.tab === "form") {
       if (!y.f.summary.trim()) { y.error = "Programa bir ad ver."; this._render(); return; }
       if (!y.f.targets.length) { y.error = "En az bir oda ya da cihaz seç."; this._render(); return; }
-      if (!y.f.when.length && !y.f.onDemand.trim()) { y.error = "En az bir zaman ya da isteğe bağlı süre ekle."; this._render(); return; }
       y.text = this._formYaml(y.f);
     }
     y.busy = true; y.error = null; this._render();
@@ -1432,7 +1399,7 @@ class GungorsProgramCard extends HTMLElement {
     const tab = (id, label) => `<button class="day ${y.tab === id ? "on" : ""}" data-a="ytab" data-v="${id}" ${b}>${label}</button>`;
     const tabs = y.f || y.tab === "yaml" ? `<div class="days" style="margin-bottom:8px">${tab("form", "Form")}${tab("yaml", "YAML")}</div>` : "";
     const body = y.tab === "form" ? this._programFormHtml(y.f) : `<div class="field"><textarea data-y aria-label="Program (YAML)" style="min-height:320px" ${b}>${esc(y.text)}</textarea></div>
-      <div class="hint">name, class, target, fields ve when listesi (start/end saati, days, on_demand: 3h).</div>`;
+      <div class="hint">name, class, target, fields ve when listesi (start/end saati, days; boş olabilir: program elle başlatılır).</div>`;
     return `<div class="head"><div class="title">${esc(y.uid ? y.name : "Yeni program")}</div></div>
       ${tabs}${body}
       ${y.error ? `<div class="err">${esc(y.error)}</div>` : ""}
@@ -1452,11 +1419,9 @@ class GungorsProgramCard extends HTMLElement {
     return `<div class="form">
       <div class="field"><label>Ad</label><input type="text" data-f="summary" value="${esc(f.summary)}" placeholder="ör. Kaan uyku"></div>
       ${this._classSelectHtml(f)}${this._targetsHtml(f)}${this._fieldsHtml(f)}
-      <div class="field"><label>Zamanlar</label>${rows || `<div class="note">Zaman yok: program yalnızca isteğe bağlı çalışır.</div>`}
+      <div class="field"><label>Zamanlar</label>${rows || `<div class="note">Zaman yok: program yalnızca elle başlatılınca çalışır.</div>`}
         <button class="btn small" data-a="wadd" style="margin-top:6px">+ Zaman ekle</button>
         <datalist id="gp-times">${times.map((t) => `<option value="${esc(t)}"></option>`).join("")}</datalist></div>
-      <div class="field"><label>İsteğe bağlı süre (manual)</label><input type="text" data-od value="${esc(f.onDemand)}" placeholder="ör. 3h (boş: isteğe bağlı çalışma yok)">
-        <div class="note">Seçimde "manual" seçilince ya da tuşla başlatılınca program bu süre çalışır.</div></div>
     </div>`;
   }
 
@@ -1466,7 +1431,6 @@ class GungorsProgramCard extends HTMLElement {
     const el = e.target;
     if (this._yf && "y" in el.dataset) { this._yf.text = el.value; return; }
     if (this._yf?.f && "wi" in el.dataset) { this._yf.f.when[+el.dataset.wi][el.dataset.wk] = el.value; return; }
-    if (this._yf?.f && "od" in el.dataset) { this._yf.f.onDemand = el.value; return; }
     if (this._dlg && "d" in el.dataset) {
       // the start dialog: data-d a field, data-dr "bitince devam etsin" of a conflict
       const d = this._dlg;
@@ -1584,11 +1548,11 @@ class GungorsProgramCard extends HTMLElement {
   _stateText(p) {
     const name = (uid) => this._programs.find((x) => x.uid === uid)?.summary || "başka program";
     switch (p.state) {
-      case "running": return p.timeless || p.end?.dateTime ? `Çalışıyor · bitiş ${this._when(p._en)}` : "Çalışıyor";
+      case "running": return noTimings(p) || p.run || p.end?.dateTime ? `Çalışıyor · bitiş ${this._when(p._en)}` : "Çalışıyor";
       case "paused": return p.paused_by ? `${name(p.paused_by)} duraklattı, bitince devam eder`
         : p._st && p._st > new Date() ? `Başlamadan duraklatıldı · ${this._when(p._st)}` : "";
       case "scheduled": {
-        if (p.timeless) return `Başlayacak: ${this._when(p._st)} · bitiş ${this._when(p._en)}`;
+        if (noTimings(p)) return `Başlayacak: ${this._when(p._st)} · bitiş ${this._when(p._en)}`;
         const next = p.start?.dateTime ? `Sıradaki: ${this._when(p._st)}` : `Sıradaki: ${fmtDay(p.start.date)}`;
         return p.preheat?.start ? `${next} · ön ısıtma ≈ ${this._when(new Date(p.preheat.start))}` : next;
       }
@@ -1596,7 +1560,7 @@ class GungorsProgramCard extends HTMLElement {
         const t = preheatTarget(p._p?.rules);
         return `Ön ısıtma · ${t ?? ""}°'ye ${this._when(p._st)}'de${p.preheat?.start ? ` (${this._when(new Date(p.preheat.start))}'de başladı)` : ""}`;
       }
-      case "idle": return "Zamansız";
+      case "idle": return "Elle başlatılır";
       case "done": return p.start ? `Bitti · ${fmtDate(partsInTz(p._st, this._tz).date)}` : "Bitti";
       default: return "Okunamayan açıklama";
     }
@@ -1612,13 +1576,15 @@ class GungorsProgramCard extends HTMLElement {
     if (on) {
       buttons += p.state === "paused" ? ib("resume", "mdi:play", "Devam ettir") : ib("pause", "mdi:pause", p.state === "preheating" ? "Ön ısıtmayı durdur (programı duraklat)" : "Duraklat");
       if (p.state === "running" && p._p?.klass) buttons += ib("sync", "mdi:sync", "Evi bu programa senkronla (elle yapılanları ezer)");
-      if (!ahead) buttons += ib("end", "mdi:stop", p.timeless ? "Durdur" : "Şimdi bitir");
-    } else if (p.timeless) {
+      if (!ahead) buttons += ib("end", "mdi:stop", noTimings(p) || p.run ? "Durdur" : "Şimdi bitir");
+    } else if (noTimings(p)) {
       buttons += ib("play", "mdi:play", p.state === "scheduled" ? "Başlangıcı değiştir" : "Başlat");
       if (p.state === "scheduled") buttons += ib("end", "mdi:stop", "İptal et");
+    } else {
+      buttons += ib("play", "mdi:play", "Şimdi başlat");
     }
     const pre = preheats(p._p) ? `<span class="chip pre" title="Başlangıçta hedefte olsun"><ha-icon icon="${PREHEAT_ICON}"></ha-icon>Ön ısıtma</span>` : "";
-    const chips = `${p.timeless ? `<span class="chip"><ha-icon icon="mdi:gesture-tap"></ha-icon>Zamansız</span>` : ""}${pre}${this._ruleChips(p)}`;
+    const chips = `${p.run && !noTimings(p) ? `<span class="chip"><ha-icon icon="mdi:gesture-tap"></ha-icon>Elle çalışıyor</span>` : ""}${pre}${this._ruleChips(p)}`;
     return `<div class="act ${p.state === "paused" ? "paused" : ""} ${on ? "on" : ""}">
         <div class="t" data-a="edit" data-k="${k}">
           <div class="sum">${esc(p.summary || "(başlıksız)")}${p.state === "paused" ? ` <span class="chip">Duraklatıldı</span>` : ""}</div>
@@ -1629,33 +1595,24 @@ class GungorsProgramCard extends HTMLElement {
       </div>`;
   }
 
-  // The start dialog: when, how long, and what the run would pause (each may come back after).
+  // The start dialog: when and how long.
   _startHtml() {
     const d = this._dlg, b = d.busy ? "disabled" : "";
     const seg = (a, opts, cur) => opts.map(([v, l]) => `<button class="btn small ${v === cur ? "on" : ""}" data-a="${a}" data-${a === "dlen" ? "m" : "v"}="${v}" aria-pressed="${v === cur}">${l}</button>`).join("");
-    const time = (iso) => this._when(new Date(iso));
-    let conflicts;
-    if (d.conflicts === null) conflicts = `<div class="note">Çakışmalar okunuyor…</div>`;
-    else if (!d.conflicts.length) conflicts = `<div class="note">Çakışan program yok.</div>`;
-    else conflicts = `<div class="note" style="margin:0 0 4px">Çakıştıkları andan itibaren duraklar; işaretli olanlar bu program bitince devam eder, işaretsizler o gün için biter.</div>`
-      + d.conflicts.map((c) => `<div class="cf"><div class="t"><div class="sum">${esc(c.summary || "(başlıksız)")}</div><div class="sub">${esc(`${time(c.start)} – ${time(c.end)}`)}</div></div>
-        <label class="check"><input type="checkbox" data-d data-dr="${esc(c.uid)}" ${d.resume[c.uid] !== false ? "checked" : ""}>Bitince devam etsin</label></div>`).join("");
     return `<div class="dlg-bg" data-a="dclose"><div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(d.summary)} başlat">
       <div class="head"><div class="title">${esc(d.summary)}</div><button class="x" data-a="dclose" aria-label="Kapat">×</button></div>
       <div class="form">
         <div class="field"><label>Başlangıç</label><div class="seg" role="group" aria-label="Başlangıç">${seg("dmode", [["now", "Şimdi"], ["at", "Saat seç"]], d.mode)}</div>
           ${d.mode === "at" ? `<div class="grid2" style="margin-top:8px"><input type="date" data-d="date" value="${esc(d.date)}" aria-label="Başlangıç tarihi"><input type="time" data-d="time" value="${esc(d.time)}" aria-label="Başlangıç saati"></div>` : ""}</div>
         <div class="field"><label>Süre</label><div class="durs" role="group" aria-label="Süre">${seg("dlen", DURATIONS, d.minutes)}</div></div>
-        <div class="field"><label>Çakışan programlar</label>${conflicts}</div>
         ${d.error ? `<div class="err">${esc(d.error)}</div>` : ""}
         <div class="actions"><div class="right"><button class="btn" data-a="dclose" ${b}>Vazgeç</button><button class="btn primary" data-a="dgo" ${b}>${d.busy ? "Başlatılıyor…" : "Başlat"}</button></div></div>
       </div></div></div>`;
   }
 
-  // The heading a program goes under: timeless, now (running, paused or preheating now), past
-  // (ended), else next (scheduled, paused before its start, unreadable).
+  // The heading a program goes under: now (running, paused or preheating now), past
+  // (ended), else next (scheduled, idle, paused before its start, unreadable).
   _sectionOf(p) {
-    if (p.timeless) return "timeless";
     if (p.state === "done") return "past";
     if (p.state === "running" || p.state === "preheating") return "now";
     if (p.state === "paused" && !(p._st && p._st > new Date())) return "now";
@@ -1668,9 +1625,8 @@ class GungorsProgramCard extends HTMLElement {
     const name = (a, b) => String(a.summary).localeCompare(String(b.summary), "tr");
     const of = (key) => this._programs.filter((p) => this._sectionOf(p) === key);
     return [
-      ["timeless", "Zamansız", of("timeless"), (a, b) => (live[a.state] ?? (a.state === "scheduled" ? 3 : 4)) - (live[b.state] ?? (b.state === "scheduled" ? 3 : 4)) || (a._st || 0) - (b._st || 0) || name(a, b)],
       ["now", "Şu an", of("now"), (a, b) => live[a.state] - live[b.state] || name(a, b)],
-      ["next", "Gelecek", of("next"), (a, b) => (a.state === "invalid") - (b.state === "invalid") || (a._st || 0) - (b._st || 0) || name(a, b)],
+      ["next", "Gelecek", of("next"), (a, b) => (a.state === "invalid") - (b.state === "invalid") || (a._st || Infinity) - (b._st || Infinity) || name(a, b)],
       ["past", "Geçmiş", of("past"), (a, b) => (b._st || 0) - (a._st || 0) || name(a, b)],
     ];
   }
