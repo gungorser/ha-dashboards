@@ -59,7 +59,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "4.3.1";
+const VERSION = "4.3.2";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -1572,13 +1572,11 @@ class GungorsProgramCard extends HTMLElement {
     const where = p._p ? [...new Set(this._rowsOf(p._p.target).map((k) => this._rowName(k)))].join(", ") : "";
     const k = esc(this._key(p));
     const on = p.state === "running" || p.state === "paused" || p.state === "preheating";
-    const ahead = p._st && p._st > new Date(); // preheating, or paused while preheating
     const ib = (a, icon, label, extra = "") => `<button class="ibtn ${extra}" data-a="${a}" data-k="${k}" title="${label}" aria-label="${label}"><ha-icon icon="${icon}"></ha-icon></button>`;
     let buttons = ib("pin", p.pinned ? "mdi:pin" : "mdi:pin-outline", p.pinned ? "Sabitlemeyi kaldır" : "Üste sabitle", p.pinned ? "pinned" : "");
     if (on) {
       buttons += p.state === "paused" ? ib("resume", "mdi:play", "Devam ettir") : ib("pause", "mdi:pause", p.state === "preheating" ? "Ön ısıtmayı durdur (programı duraklat)" : "Duraklat");
       if (p.state === "running" && p._p?.klass) buttons += ib("sync", "mdi:sync", "Evi bu programa senkronla (elle yapılanları ezer)");
-      if (!ahead) buttons += ib("end", "mdi:stop", noTimings(p) || p.run ? "Durdur" : "Şimdi bitir");
     } else if (noTimings(p)) {
       buttons += ib("play", "mdi:play", p.state === "scheduled" ? "Başlangıcı değiştir" : "Başlat");
       if (p.state === "scheduled") buttons += ib("end", "mdi:stop", "İptal et");
