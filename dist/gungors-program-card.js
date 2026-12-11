@@ -59,7 +59,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "4.3.0";
+const VERSION = "4.3.1";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -373,13 +373,15 @@ function yamlParse(text) {
 // ---------- program model ----------
 // An entry's description -> {target, rules, start?, end?, timeless?, preheat?}, null if unreadable.
 // rules: {attr: {min?, max?} | [colour] | [preset]}.
+// A run (started by hand or a program's switch): its description names the program (`run: <uid>`).
+function isRunEntry(ev) { return /^\s*run\s*:/m.test(ev?.description || "") || /["']run["']\s*:/.test(ev?.description || ""); }
 function parseProgram(raw) {
   if (!raw || !raw.trim()) return null;
   let d;
   try { d = JSON.parse(raw); } catch (e) { try { d = yamlParse(raw); } catch (e2) { return null; } }
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
   if ("class" in d) return parseClassProgram(d);
-  if (Object.keys(d).some((k) => !["target", "start", "end", "timeless", "rules"].includes(k) && !DOMAINS.includes(k))) return null;
+  if (Object.keys(d).some((k) => !["target", "start", "end", "timeless", "run", "rules"].includes(k) && !DOMAINS.includes(k))) return null;
   const sun = {};
   for (const k of ["start", "end"]) {
     if (d[k] === undefined || d[k] === null) continue;
@@ -434,7 +436,7 @@ function parseProgram(raw) {
 }
 // A class program (gungors 3): `class`, `target`, `fields`, optional start / end.
 function parseClassProgram(d) {
-  if (Object.keys(d).some((k) => !["class", "target", "fields", "start", "end", "on_demand", "timeless"].includes(k))) return null;
+  if (Object.keys(d).some((k) => !["class", "target", "fields", "start", "end", "on_demand", "timeless", "run"].includes(k))) return null;
   if (typeof d.class !== "string" || !d.class.trim()) return null;
   const sun = {};
   for (const k of ["start", "end"]) {
@@ -1677,6 +1679,7 @@ class GungorsProgramCard extends HTMLElement {
       .map((p) => [p.uid, { at: p._st.getTime(), start: new Date(p.preheat.start).getTime(), active: p.preheat.active }]));
     const rows = new Map();
     for (const ev of this._events) {
+      if (isRunEntry(ev)) continue; // a run by hand is the program's, not a bar of its own
       if (!(ev._st.getTime() < re && ev._en.getTime() > rs)) continue;
       for (const key of new Set(ev._p ? this._rowsOf(ev._p.target) : ["x:?"])) {
         if (!rows.has(key)) rows.set(key, []);
