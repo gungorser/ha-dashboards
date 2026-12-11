@@ -59,7 +59,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "4.4.0";
+const VERSION = "4.4.1";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -1193,9 +1193,16 @@ class GungorsProgramCard extends HTMLElement {
     this._dlg = {
       uid: p.uid, summary: p.summary || "", mode: "now",
       date: at.date, time: `${at.time.slice(0, 2)}:00`, minutes: 180,
-      error: null, busy: false,
+      error: null, busy: false, next: this._nextTiming(p.uid),
     };
     this._render();
+  }
+
+  // When the program's own next timing starts (Date), or null: a run ends there, the timed program takes over.
+  _nextTiming(puid) {
+    const now = new Date();
+    const times = this._programs.filter((x) => x.timings !== false && x.program_uid === puid && x._st && x._st > now).map((x) => x._st);
+    return times.length ? new Date(Math.min(...times)) : null;
   }
 
   // The chosen start (Date), or null for now.
@@ -1598,6 +1605,15 @@ class GungorsProgramCard extends HTMLElement {
       </div>`;
   }
 
+  // The run stops where the program's own next timing starts: the chosen time does not carry on after it.
+  _dlgNote(d) {
+    if (!d.next) return "";
+    const from = this._dlgStart(d) || new Date();
+    const end = new Date(from.getTime() + d.minutes * 6e4);
+    if (d.next <= from || d.next >= end) return "";
+    return `<div class="sub">Sıradaki zamanlı başlangıç ${esc(this._when(d.next))}: kontrol o zaman ona geçer, seçtiğin sürenin kalanı geçerli olmaz.</div>`;
+  }
+
   // The start dialog: when and how long.
   _startHtml() {
     const d = this._dlg, b = d.busy ? "disabled" : "";
@@ -1608,6 +1624,7 @@ class GungorsProgramCard extends HTMLElement {
         <div class="field"><label>Başlangıç</label><div class="seg" role="group" aria-label="Başlangıç">${seg("dmode", [["now", "Şimdi"], ["at", "Saat seç"]], d.mode)}</div>
           ${d.mode === "at" ? `<div class="grid2" style="margin-top:8px"><input type="date" data-d="date" value="${esc(d.date)}" aria-label="Başlangıç tarihi"><input type="time" data-d="time" value="${esc(d.time)}" aria-label="Başlangıç saati"></div>` : ""}</div>
         <div class="field"><label>Süre</label><div class="durs" role="group" aria-label="Süre">${seg("dlen", DURATIONS, d.minutes)}</div></div>
+        ${this._dlgNote(d)}
         ${d.error ? `<div class="err">${esc(d.error)}</div>` : ""}
         <div class="actions"><div class="right"><button class="btn" data-a="dclose" ${b}>Vazgeç</button><button class="btn primary" data-a="dgo" ${b}>${d.busy ? "Başlatılıyor…" : "Başlat"}</button></div></div>
       </div></div></div>`;
