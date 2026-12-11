@@ -1572,7 +1572,6 @@ class GungorsProgramCard extends HTMLElement {
     const where = p._p ? [...new Set(this._rowsOf(p._p.target).map((k) => this._rowName(k)))].join(", ") : "";
     const k = esc(this._key(p));
     const on = p.state === "running" || p.state === "paused" || p.state === "preheating";
-    const ahead = p._st && p._st > new Date(); // preheating, or paused while preheating
     const ib = (a, icon, label, extra = "") => `<button class="ibtn ${extra}" data-a="${a}" data-k="${k}" title="${label}" aria-label="${label}"><ha-icon icon="${icon}"></ha-icon></button>`;
     let buttons = ib("pin", p.pinned ? "mdi:pin" : "mdi:pin-outline", p.pinned ? "Sabitlemeyi kaldır" : "Üste sabitle", p.pinned ? "pinned" : "");
     if (on) {
