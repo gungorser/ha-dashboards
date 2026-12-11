@@ -59,7 +59,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "4.3.2";
+const VERSION = "4.4.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -619,6 +619,8 @@ button.sec:hover{color:var(--primary-color)}
 .ev.cr{border-top-right-radius:0;border-bottom-right-radius:0}
 .ev.now{border-left-color:var(--success-color,#43a047)}
 .ev.bad{border-left-color:var(--error-color)}
+.ev.run{border-left-style:double;background:repeating-linear-gradient(135deg,rgba(3,169,244,.16) 0 6px,rgba(3,169,244,.05) 6px 12px)}
+.ev .hand{--mdc-icon-size:14px;display:inline-flex;flex:none}
 .ev .tm{color:var(--secondary-text-color);flex:none}
 .ev .te{display:none} /* the bar shows where it ends; the tooltip has the full time */
 .ev .sm{overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
@@ -1171,11 +1173,11 @@ class GungorsProgramCard extends HTMLElement {
 
   // The sync button: bring the program's devices to its defaults (the class's on_sync).
   _sync(ev) {
-    this._act(() => this._svc("sync_program", { uid: noTimings(ev) ? ev.run : ev.uid }), "Senkronlanamadı");
+    this._act(() => this._svc("sync_program", { uid: noTimings(ev) || ev._byRun ? ev.run : ev.uid }), "Senkronlanamadı");
   }
 
   _pause(ev, resume) {
-    this._act(() => this._svc(resume ? "resume_program" : "pause_program", { uid: noTimings(ev) ? ev.run : ev.uid }),
+    this._act(() => this._svc(resume ? "resume_program" : "pause_program", { uid: noTimings(ev) || ev._byRun ? ev.run : ev.uid }),
       resume ? "Devam ettirilemedi" : "Duraklatılamadı");
   }
 
@@ -1302,7 +1304,7 @@ class GungorsProgramCard extends HTMLElement {
   }
 
   _find(key) {
-    return [...this._programs, ...this._events].find((ev) => this._key(ev) === key);
+    return [...(this._rows || []), ...this._programs, ...this._events].find((ev) => this._key(ev) === key);
   }
 
   _openForm(f) { this._form = f; this._tdlg = null; this._formError = null; this._render(); }
@@ -1633,7 +1635,17 @@ class GungorsProgramCard extends HTMLElement {
     return [...groups.values()].map((items) => {
       const best = [...items].sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9)
         || (a._st || Infinity) - (b._st || Infinity))[0];
-      return items.length > 1 ? { ...best, _n: items.length } : best;
+      const row = items.length > 1 ? { ...best, _n: items.length } : { ...best };
+      // a run by hand is what the program does now: its state and times stand for the program
+      const run = items.find((p) => p.run_state);
+      if (run) {
+        Object.assign(row, {
+          state: run.run_state, _byRun: true, run: run.run,
+          start: { dateTime: run.run_start }, end: { dateTime: run.run_end },
+          _st: new Date(run.run_start), _en: new Date(run.run_end), preheat: null,
+        });
+      }
+      return row;
     });
   }
 
@@ -1641,7 +1653,7 @@ class GungorsProgramCard extends HTMLElement {
   _sections() {
     const live = { running: 0, preheating: 1, paused: 2 };
     const name = (a, b) => String(a.summary).localeCompare(String(b.summary), "tr");
-    const all = this._listPrograms();
+    const all = this._rows = this._listPrograms();
     const of = (key) => all.filter((p) => this._sectionOf(p) === key);
     return [
       ["now", "Şu an", of("now"), (a, b) => live[a.state] - live[b.state] || name(a, b)],
@@ -1677,7 +1689,6 @@ class GungorsProgramCard extends HTMLElement {
       .map((p) => [p.uid, { at: p._st.getTime(), start: new Date(p.preheat.start).getTime(), active: p.preheat.active }]));
     const rows = new Map();
     for (const ev of this._events) {
-      if (isRunEntry(ev)) continue; // a run by hand is the program's, not a bar of its own
       if (!(ev._st.getTime() < re && ev._en.getTime() > rs)) continue;
       for (const key of new Set(ev._p ? this._rowsOf(ev._p.target) : ["x:?"])) {
         if (!rows.has(key)) rows.set(key, []);
@@ -1714,13 +1725,13 @@ class GungorsProgramCard extends HTMLElement {
           let lane = lanes.findIndex((end) => end <= from);
           if (lane < 0) { lane = lanes.length; lanes.push(0); }
           lanes[lane] = shown;
-          const cls = [ev._st <= now && ev._en > now ? "now" : "", ev._p ? "" : "bad",
+          const cls = [ev._st <= now && ev._en > now ? "now" : "", ev._p ? "" : "bad", isRunEntry(ev) ? "run" : "",
             ev._st.getTime() < rs ? "cl" : "", ev._en.getTime() > re ? "cr" : ""].join(" ");
           const tip = `${ev.summary || ""} ${this._timeText(ev)}\n` + (ev._p ? Object.entries(ev._p.rules).map(([attr, v]) => ruleText(attr, v)).join(", ") : "Okunamayan açıklama");
           const preBar = preL === null || l - preL <= 0 ? "" : `<button class="ev pre ${ph.active ? "" : "est"}" data-a="edit" data-k="${k}" title="${esc(`${ph.active ? "Ön ısıtma" : "Tahmini ön ısıtma"} ${partsInTz(new Date(ph.start), tz).time}–${partsInTz(ev._st, tz).time}`)}" style="left:${preL}%;width:${l - preL}%;top:calc(${lane} * var(--lane) + 3px)"><ha-icon icon="${PREHEAT_ICON}"></ha-icon>${ph.active ? `<span class="tm">${partsInTz(new Date(ph.start), tz).time}</span>` : ""}</button>`;
           const mark = preheats(ev._p) ? `<ha-icon class="pre" icon="${PREHEAT_ICON}"></ha-icon>` : "";
           return `${preBar}<button class="ev ${cls} ${preBar ? "join" : ""}" data-a="edit" data-k="${k}" title="${esc(tip)}" style="left:${l}%;width:${Math.min(100, shown) - l}%;top:calc(${lane} * var(--lane) + 3px)">
-            <span class="tm">${this._tmHtml(ev)}</span><span class="sm">${esc(ev.summary || "(başlıksız)")}</span>${ev._p ? `<span class="mini">${mark}${Object.entries(ev._p.rules).map(([attr, v]) => ruleMini(attr, v)).join("")}</span>` : ""}</button>`;
+            <span class="tm">${this._tmHtml(ev)}</span>${isRunEntry(ev) ? `<ha-icon class="hand" icon="mdi:gesture-tap"></ha-icon>` : ""}<span class="sm">${esc(ev.summary || "(başlıksız)")}</span>${ev._p ? `<span class="mini">${mark}${Object.entries(ev._p.rules).map(([attr, v]) => ruleMini(attr, v)).join("")}</span>` : ""}</button>`;
         });
         return `<div class="tr"><div class="room">${esc(key === "x:?" ? "Hatalı" : this._rowName(key))}</div><div class="track" style="height:calc(${lanes.length} * var(--lane) + 6px)">${grid}${bars.join("")}</div></div>`;
       }).join("");
