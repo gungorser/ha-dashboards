@@ -59,7 +59,7 @@
 // Layout of this file: constants, value helpers, time and sun, YAML, the program model
 // (parse / dump / rules), rule chips, CSS, then the card: state and loading, the form model,
 // actions (save, delete, services), events, and rendering (list, timeline, form).
-const VERSION = "4.2.0";
+const VERSION = "4.3.0";
 const DEFAULT_CAL = "calendar.program";
 
 const LIGHT_PRESETS = [["off", "Kapalı"], ["on", "Açık"], ["dim", "Loş"], ["night", "Gece"], ["warm", "Sıcak"]];
@@ -1584,7 +1584,8 @@ class GungorsProgramCard extends HTMLElement {
       buttons += ib("play", "mdi:play", "Şimdi başlat");
     }
     const pre = preheats(p._p) ? `<span class="chip pre" title="Başlangıçta hedefte olsun"><ha-icon icon="${PREHEAT_ICON}"></ha-icon>Ön ısıtma</span>` : "";
-    const chips = `${p.run && !noTimings(p) ? `<span class="chip"><ha-icon icon="mdi:gesture-tap"></ha-icon>Elle çalışıyor</span>` : ""}${pre}${this._ruleChips(p)}`;
+    const many = p._n > 1 ? `<span class="chip" title="Bu programın ${p._n} zamanı var"><ha-icon icon="mdi:clock-outline"></ha-icon>${p._n} zaman</span>` : "";
+    const chips = `${many}${p.run && !noTimings(p) ? `<span class="chip"><ha-icon icon="mdi:gesture-tap"></ha-icon>Elle çalışıyor</span>` : ""}${pre}${this._ruleChips(p)}`;
     return `<div class="act ${p.state === "paused" ? "paused" : ""} ${on ? "on" : ""}">
         <div class="t" data-a="edit" data-k="${k}">
           <div class="sum">${esc(p.summary || "(başlıksız)")}${p.state === "paused" ? ` <span class="chip">Duraklatıldı</span>` : ""}</div>
@@ -1619,11 +1620,29 @@ class GungorsProgramCard extends HTMLElement {
     return "next";
   }
 
+  // The list shows a program once, however many `when` timings (calendar entries) it has: the
+  // entry that is running, else the one that starts next, stands for it; `_n` is the timings.
+  _listPrograms() {
+    const rank = { running: 0, preheating: 1, paused: 2, scheduled: 3 };
+    const groups = new Map();
+    for (const p of this._programs) {
+      const key = this._defOf(p)?.uid || p.uid;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(p);
+    }
+    return [...groups.values()].map((items) => {
+      const best = [...items].sort((a, b) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9)
+        || (a._st || Infinity) - (b._st || Infinity))[0];
+      return items.length > 1 ? { ...best, _n: items.length } : best;
+    });
+  }
+
   // The list headings and their order after the pinned ones.
   _sections() {
     const live = { running: 0, preheating: 1, paused: 2 };
     const name = (a, b) => String(a.summary).localeCompare(String(b.summary), "tr");
-    const of = (key) => this._programs.filter((p) => this._sectionOf(p) === key);
+    const all = this._listPrograms();
+    const of = (key) => all.filter((p) => this._sectionOf(p) === key);
     return [
       ["now", "Şu an", of("now"), (a, b) => live[a.state] - live[b.state] || name(a, b)],
       ["next", "Gelecek", of("next"), (a, b) => (a.state === "invalid") - (b.state === "invalid") || (a._st || Infinity) - (b._st || Infinity) || name(a, b)],
