@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.2.1";
+const VERSION = "1.3.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -57,6 +57,9 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .stage .plyr{width:100%;height:100%}
 .stage .plyr video{max-height:100%}
 .err{padding:8px 10px;margin:8px 0;border-radius:6px;border:1px solid var(--error-color);color:var(--error-color);font-size:.875rem}
+.people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.chip{padding:8px 14px;border-radius:18px;border:1px solid var(--divider-color);background:none;color:var(--primary-text-color);font:inherit;cursor:pointer;min-height:40px}
+.chip.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
 button:focus-visible,select:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
 `;
 
@@ -147,7 +150,7 @@ class GungorsImmichCard extends HTMLElement {
 
   async _show(idx) {
     const token = ++this._token;
-    this._idx = idx; this._info = null; this._src = null;     const id = this._items[idx];
+    this._idx = idx; this._info = null; this._src = null; this._picked = new Set();    const id = this._items[idx];
     this._render();
     if (!id) return;
     try {
@@ -170,7 +173,7 @@ class GungorsImmichCard extends HTMLElement {
     if (button.confirm && !window.confirm(button.confirm)) return;
     this._busy = true; this._error = null; this._render();
     try {
-      await this._hass.callWS({ type: "gungors/immich_action", rule: this._rule, button: id, asset });
+      await this._hass.callWS({ type: "gungors/immich_action", rule: this._rule, button: id, asset, ...(this._ruleObj?.people?.length ? { people: [...(this._picked || [])] } : {}) });
       this._items.splice(this._idx, 1);   // done with it: the list shrinks, the next photo takes its place
       if (this._idx >= this._items.length) this._idx = Math.max(0, this._items.length - 1);
       this._counts[this._rule] = (this._counts[this._rule] ?? 1) - 1;
@@ -234,6 +237,7 @@ class GungorsImmichCard extends HTMLElement {
     const date = this._info?.date ? new Date(this._info.date).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" }) : "";
     const opts = lists.map((l) => `<option value="${esc(l.id)}" ${l.id === this._list ? "selected" : ""}>${esc(l.name)}</option>`).join("");
     const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && a.ready ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
+    const people = (rule?.people || []).map((p) => `<button class="chip ${this._picked?.has(p) ? "on" : ""}" data-person="${esc(p)}">${esc(p)}</button>`).join("");
     const pending = this._counts[this._rule];
     const total = this._totals?.[this._rule];
     this._plyr?.destroy?.(); this._plyr = null;
@@ -248,11 +252,13 @@ class GungorsImmichCard extends HTMLElement {
         <button class="icon-btn" data-nav="1" aria-label="Sonraki" ${this._idx < n - 1 ? "" : "disabled"}><ha-icon icon="mdi:chevron-right"></ha-icon></button>
       </div>
       ${rule?.explanation && this._src ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
+      ${people ? `<div class="people">${people}</div>` : ""}
       <div class="actions">${actions}</div>
     </ha-card>`;
     const root = this.shadowRoot;
     root.querySelector("[data-list]")?.addEventListener("change", (e) => { this._list = e.target.value; this._loadItems(); });
     root.querySelectorAll("[data-nav]").forEach((el) => el.addEventListener("click", () => this._show(this._idx + Number(el.dataset.nav))));
+    root.querySelectorAll("[data-person]").forEach((el) => el.addEventListener("click", () => { const p = el.dataset.person; this._picked ||= new Set(); this._picked.has(p) ? this._picked.delete(p) : this._picked.add(p); this._render(); }));
     root.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => this._press(el.dataset.act)));
     this._fit();
     this._mountVideo();
