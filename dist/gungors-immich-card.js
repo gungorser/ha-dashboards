@@ -3,12 +3,12 @@
 // tabs, their lists and buttons come from gungors (websocket `gungors/immich_rules`, defined in
 // ha-integrations `immich_ui.py`), the media through gungors' proxy (`/api/gungors/immich/<id>/...`,
 // fetched with a signed path), so no Immich key reaches the browser.
-// Two pages, one card: `page: rules` (default) shows a tile per rule (icon, name, alias) that opens the
+// Two pages, one card: `page: rules` (default) shows a tile per rule (icon, name, how many photos wait, description) that opens the
 // rule's own page; `page: rule` (a subview) browses the rule named by the URL's `?rule=<id>`.
 // In this version the buttons write nothing: a press only shows what it will do.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -18,10 +18,10 @@ ha-card{padding:12px;color:var(--primary-text-color)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .tile{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:14px;display:flex;align-items:center;gap:14px;cursor:pointer;font:inherit;color:var(--primary-text-color);text-align:left}
 .tile:hover{background:var(--secondary-background-color)}
-.tile .ico{width:44px;height:44px;border-radius:50%;background:rgba(var(--rgb-green-color,67,160,71),.2);color:var(--green-color,#43a047);display:flex;align-items:center;justify-content:center;flex:none}
+.tile .ico{width:36px;height:36px;border-radius:50%;background:var(--divider-color,rgba(127,127,127,.2));color:var(--state-inactive-color,var(--secondary-text-color));display:flex;align-items:center;justify-content:center;flex:none}
 .tile .tx{display:flex;flex-direction:column;min-width:0}
 .tile .nm{font-weight:500}
-.tile .al{font-size:.8rem;color:var(--secondary-text-color)}
+.tile .ds{font-size:.8rem;color:var(--secondary-text-color)}
 .pick{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font:inherit;min-height:40px}
 .stage{position:relative;background:#000;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;height:min(62vh,640px);min-height:240px}
@@ -48,6 +48,7 @@ class GungorsImmichCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._rules = null;
+    this._counts = {};     // rule id -> photos it lists
     this._rule = null;     // rule id
     this._list = null;     // list id
     this._items = [];      // asset ids
@@ -78,6 +79,7 @@ class GungorsImmichCard extends HTMLElement {
     try {
       this._rules = (await this._hass.callWS({ type: "gungors/immich_rules" })).rules;
       this._error = null;
+      if (this._page === "rules") this._loadCounts();
       if (this._page === "rule") {
         const id = new URLSearchParams(location.search).get("rule");
         if (this._rules.some((r) => r.id === id)) await this._selectRule(id);
@@ -87,6 +89,15 @@ class GungorsImmichCard extends HTMLElement {
       this._error = e?.message || String(e);
     }
     this._render();
+  }
+
+  // one at a time: each count walks the rule's photos in Immich
+  async _loadCounts() {
+    for (const r of this._rules) {
+      try { this._counts[r.id] = (await this._hass.callWS({ type: "gungors/immich_count", rule: r.id })).count; }
+      catch (e) { this._counts[r.id] = null; }
+      this._render();
+    }
   }
 
   async _selectRule(id) {
@@ -151,7 +162,7 @@ class GungorsImmichCard extends HTMLElement {
   _renderRules() {
     const tiles = (this._rules || []).map((r) => `<button class="tile" data-open="${esc(r.id)}">
       <span class="ico"><ha-icon icon="${esc(r.icon)}"></ha-icon></span>
-      <span class="tx"><span class="nm">${esc(r.name)}</span>${r.alias ? `<span class="al">${esc(r.alias)}</span>` : ""}</span></button>`).join("");
+      <span class="tx"><span class="nm">${esc(r.name)}${this._counts[r.id] != null ? ` (${this._counts[r.id]})` : ""}</span>${r.description ? `<span class="ds">${esc(r.description)}</span>` : ""}</span></button>`).join("");
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="tiles">${tiles || `<div class="msg">${this._rules ? "Kural yok." : "Yükleniyor…"}</div>`}</div></ha-card>`;
