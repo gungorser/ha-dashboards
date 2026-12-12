@@ -3,18 +3,25 @@
 // tabs, their lists and buttons come from gungors (websocket `gungors/immich_rules`, defined in
 // ha-integrations `immich_ui.py`), the media through gungors' proxy (`/api/gungors/immich/<id>/...`,
 // fetched with a signed path), so no Immich key reaches the browser.
+// Two pages, one card: `page: rules` (default) shows a tile per rule (icon, name, alias) that opens the
+// rule's own page; `page: rule` (a subview) browses the rule named by the URL's `?rule=<id>`.
 // In this version the buttons write nothing: a press only shows what it will do.
-// YAML: `type: custom:gungors-immich-card` (no options).
-const VERSION = "0.1.0";
+// YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
+// (rules page: where a tile goes; the rule id is appended as `?rule=`).
+const VERSION = "0.2.0";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const CSS = `
 :host{display:block}
 ha-card{padding:12px;color:var(--primary-text-color)}
-.tabs{display:flex;gap:2px;border-bottom:1px solid var(--divider-color);margin-bottom:8px}
-.tab{background:none;border:0;border-bottom:2px solid transparent;padding:8px 14px;color:var(--secondary-text-color);font:inherit;cursor:pointer;display:flex;align-items:center;gap:6px}
-.tab.on{color:var(--primary-color);border-bottom-color:var(--primary-color);font-weight:500}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.tile{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:12px;padding:14px;display:flex;align-items:center;gap:14px;cursor:pointer;font:inherit;color:var(--primary-text-color);text-align:left}
+.tile:hover{background:var(--secondary-background-color)}
+.tile .ico{width:44px;height:44px;border-radius:50%;background:rgba(var(--rgb-green-color,67,160,71),.2);color:var(--green-color,#43a047);display:flex;align-items:center;justify-content:center;flex:none}
+.tile .tx{display:flex;flex-direction:column;min-width:0}
+.tile .nm{font-weight:500}
+.tile .al{font-size:.8rem;color:var(--secondary-text-color)}
 .pick{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font:inherit;min-height:40px}
 .stage{position:relative;background:#000;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;height:min(62vh,640px);min-height:240px}
@@ -63,13 +70,19 @@ class GungorsImmichCard extends HTMLElement {
     if (first) { this._loadRules(); }
   }
 
+  get _page() { return this._config?.page === "rule" ? "rule" : "rules"; }
+
   get _ruleObj() { return this._rules?.find((r) => r.id === this._rule); }
 
   async _loadRules() {
     try {
       this._rules = (await this._hass.callWS({ type: "gungors/immich_rules" })).rules;
       this._error = null;
-      if (this._rules.length) await this._selectRule(this._rules[0].id);
+      if (this._page === "rule") {
+        const id = new URLSearchParams(location.search).get("rule");
+        if (this._rules.some((r) => r.id === id)) await this._selectRule(id);
+        else this._error = "Kural bulunamadı: " + (id || "?");
+      }
     } catch (e) {
       this._error = e?.message || String(e);
     }
@@ -129,20 +142,34 @@ class GungorsImmichCard extends HTMLElement {
     return `<img src="${esc(this._src)}" alt="">`;
   }
 
+  _open(id) {
+    const path = `${this._config.rule_path || "/gungors-dashboard/foto-kural"}?rule=${encodeURIComponent(id)}`;
+    history.pushState(null, "", path);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  _renderRules() {
+    const tiles = (this._rules || []).map((r) => `<button class="tile" data-open="${esc(r.id)}">
+      <span class="ico"><ha-icon icon="${esc(r.icon)}"></ha-icon></span>
+      <span class="tx"><span class="nm">${esc(r.name)}</span>${r.alias ? `<span class="al">${esc(r.alias)}</span>` : ""}</span></button>`).join("");
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>
+      ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
+      <div class="tiles">${tiles || `<div class="msg">${this._rules ? "Kural yok." : "Yükleniyor…"}</div>`}</div></ha-card>`;
+    this.shadowRoot.querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", () => this._open(el.dataset.open)));
+  }
+
   _render() {
     const h = this._hass;
     if (!h) return;
-    const rules = this._rules || [];
+    if (this._page === "rules") { this._renderRules(); return; }
     const rule = this._ruleObj;
     const lists = rule?.lists || [];
     const n = this._items.length;
     const date = this._info?.date ? new Date(this._info.date).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" }) : "";
-    const tabs = rules.map((r) => `<button class="tab ${r.id === this._rule ? "on" : ""}" data-rule="${esc(r.id)}"><ha-icon icon="${esc(r.icon)}"></ha-icon>${esc(r.name)}</button>`).join("");
     const opts = lists.map((l) => `<option value="${esc(l.id)}" ${l.id === this._list ? "selected" : ""}>${esc(l.name)}</option>`).join("");
     const actions = (rule?.actions || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.name)}</button>`).join("");
     const todo = this._todo ? `<div class="todo">Yapılacak: <b>${esc(this._todo)}</b>. Bu sürümde düğmeler hiçbir şey yazmıyor.</div>` : "";
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>
-      <div class="tabs">${tabs}</div>
       ${lists.length > 1 ? `<div class="pick"><select data-list>${opts}</select></div>` : ""}
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="stage">${this._stageHtml()}</div>
@@ -154,7 +181,6 @@ class GungorsImmichCard extends HTMLElement {
       <div class="actions">${actions}</div>${todo}
     </ha-card>`;
     const root = this.shadowRoot;
-    root.querySelectorAll("[data-rule]").forEach((el) => el.addEventListener("click", () => this._selectRule(el.dataset.rule)));
     root.querySelector("[data-list]")?.addEventListener("change", (e) => { this._list = e.target.value; this._loadItems(); });
     root.querySelectorAll("[data-nav]").forEach((el) => el.addEventListener("click", () => this._show(this._idx + Number(el.dataset.nav))));
     root.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => {
@@ -165,5 +191,5 @@ class GungorsImmichCard extends HTMLElement {
 
 customElements.define("gungors-immich-card", GungorsImmichCard);
 window.customCards = window.customCards || [];
-window.customCards.push({ type: "gungors-immich-card", name: "Gungors Immich Card", description: "Immich kurallarının fotoğraf ve videolarını tek tek gezer; kurala göre değişen düğmeler" });
+window.customCards.push({ type: "gungors-immich-card", name: "Gungors Immich Card", description: "Immich kurallarının kutucukları ve fotoğraf ve videolarını tek tek gezer; kurala göre değişen düğmeler" });
 console.info(`%c gungors-immich-card ${VERSION} `, "background:#03a9f4;color:#fff");
