@@ -8,7 +8,7 @@
 // In this version the buttons write nothing: a press only shows what it will do.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -36,7 +36,8 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 .btn{flex:1 1 120px;padding:10px 14px;border-radius:8px;border:1px solid var(--divider-color);background:none;color:var(--primary-text-color);font:inherit;cursor:pointer;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px}
 .btn.primary{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
-.btn.danger{border-color:var(--error-color);color:var(--error-color)}
+.btn.success{background:var(--success-color,#43a047);border-color:var(--success-color,#43a047);color:#fff}
+.btn.danger{background:var(--error-color);border-color:var(--error-color);color:#fff}
 .btn:disabled{opacity:.45;cursor:default}
 .todo{margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--secondary-background-color);font-size:.875rem;color:var(--secondary-text-color)}
 .err{padding:8px 10px;margin:8px 0;border-radius:6px;border:1px solid var(--error-color);color:var(--error-color);font-size:.875rem}
