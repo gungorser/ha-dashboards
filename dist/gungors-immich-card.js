@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -57,6 +57,10 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .stage .plyr{width:100%;height:100%}
 .stage .plyr video{max-height:100%}
 .err{padding:8px 10px;margin:8px 0;border-radius:6px;border:1px solid var(--error-color);color:var(--error-color);font-size:.875rem}
+.strip{display:flex;gap:4px;margin:8px 0;overflow-x:auto}
+.strip button{flex:1 0 56px;min-width:56px;padding:0;border:2px solid transparent;border-radius:6px;background:#000;cursor:pointer;overflow:hidden;line-height:0}
+.strip button.on{border-color:var(--primary-color)}
+.strip img{width:100%;height:64px;object-fit:cover}
 .people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .chip{padding:8px 14px;border-radius:18px;border:1px solid var(--divider-color);background:none;color:var(--primary-text-color);font:inherit;cursor:pointer;min-height:40px}
 .chip.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
@@ -150,21 +154,44 @@ class GungorsImmichCard extends HTMLElement {
 
   async _show(idx) {
     const token = ++this._token;
-    this._idx = idx; this._info = null; this._src = null; this._picked = new Set();    const id = this._items[idx];
+    this._idx = idx; this._info = null; this._src = null; this._poster = null; this._strip = null; this._picked = new Set();    const id = this._items[idx];
     this._render();
     if (!id) return;
     try {
       const info = await this._hass.callWS({ type: "gungors/immich_asset", asset: id });
       const path = `/api/gungors/immich/${id}/${info.type === "video" ? "video" : "thumbnail"}`;
       const signed = await this._hass.callWS({ type: "auth/sign_path", path, expires: 3600 });
+      let poster = null;
+      if (info.type === "video") {
+        poster = (await this._hass.callWS({ type: "auth/sign_path", path: `/api/gungors/immich/${id}/thumbnail`, expires: 3600 })).path;
+      }
       if (token !== this._token) return;
-      this._info = info; this._src = signed.path; this._error = null;
+      this._info = info; this._src = signed.path; this._poster = poster; this._error = null;
+      if (info.type === "video" && this._ruleObj?.scrubber === "strip") this._loadStrip(id, token);
     } catch (e) {
       if (token !== this._token) return;
       this._error = e?.message || String(e);
     }
     this._render();
   }
+
+  // the frame strip of a video (made by gungors on first use): [{t, src}]
+  async _loadStrip(id, token) {
+    try {
+      const { times } = await this._hass.callWS({ type: "gungors/immich_strip", asset: id });
+      const frames = await Promise.all(times.map(async (t, i) => ({
+        t, src: (await this._hass.callWS({ type: "auth/sign_path", path: `/api/gungors/immich/${id}/frame${i}`, expires: 3600 })).path,
+      })));
+      if (token !== this._token) return;
+      this._strip = frames;
+    } catch (e) {
+      if (token !== this._token) return;
+      this._strip = [];   // no strip: the player's own bar stays
+    }
+    this._render();
+  }
+
+  _stripOn() { return this._ruleObj?.scrubber === "strip" && this._info?.type === "video"; }
 
   async _press(id) {
     const button = this._ruleObj?.buttons.find((b) => b.id === id);
@@ -186,6 +213,15 @@ class GungorsImmichCard extends HTMLElement {
     }
   }
 
+  // the strip frame the playback is in is outlined
+  _markFrame() {
+    if (!this._strip?.length || !this._plyr) return;
+    const now = this._plyr.currentTime || 0;
+    let on = 0;
+    this._strip.forEach((f, i) => { if (f.t <= now + 0.25) on = i; });
+    this.shadowRoot.querySelectorAll("[data-frame]").forEach((el) => el.classList.toggle("on", Number(el.dataset.frame) === on));
+  }
+
   // the Plyr player of the shown video (the shadow DOM is rebuilt on every render)
   async _mountVideo() {
     this._plyr?.destroy?.(); this._plyr = null;
@@ -198,7 +234,8 @@ class GungorsImmichCard extends HTMLElement {
       if (!this.shadowRoot.querySelector("style[data-plyr]")) {
         const st = document.createElement("style"); st.dataset.plyr = "1"; st.textContent = css; this.shadowRoot.prepend(st);
       }
-      this._plyr = new Plyr(video, { iconUrl: new URL("plyr.svg" + PLYR_QUERY, PLYR).href, loadSprite: false, blankVideo: "data:,", ratio: null, fullscreen: { enabled: true, container: null } });
+      this._plyr = new Plyr(video, { iconUrl: new URL("plyr.svg" + PLYR_QUERY, PLYR).href, loadSprite: false, blankVideo: "data:,", ratio: null, ...(this._stripOn() && this._strip?.length ? { controls: ["play", "current-time", "fullscreen"], muted: true } : this._stripOn() ? { controls: ["play", "progress", "current-time", "fullscreen"] } : {}), fullscreen: { enabled: true, container: null } });
+      this._plyr.on("timeupdate", () => this._markFrame());
     } catch (e) { /* the native controls stay */ }
   }
 
@@ -207,7 +244,7 @@ class GungorsImmichCard extends HTMLElement {
     if (this._list == null) return `<div class="msg">Bu kural için liste yok.</div>`;
     if (!this._items.length) return `<div class="msg">Bu listede fotoğraf yok.</div>`;
     if (!this._src) return `<div class="msg">${this._error ? "Gösterilemedi." : "Yükleniyor…"}</div>`;
-    if (this._info?.type === "video") return `<video src="${esc(this._src)}" controls playsinline preload="metadata"></video>`;
+    if (this._info?.type === "video") return `<video src="${esc(this._src)}" ${this._poster ? `poster="${esc(this._poster)}"` : ""} ${this._stripOn() ? "muted" : ""} controls playsinline preload="metadata"></video>`;
     return `<img src="${esc(this._src)}" alt="">`;
   }
 
@@ -246,6 +283,7 @@ class GungorsImmichCard extends HTMLElement {
       ${lists.length > 1 ? `<div class="pick"><select data-list>${opts}</select></div>` : ""}
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="stage">${this._stageHtml()}</div>
+      ${this._stripOn() && this._strip?.length ? `<div class="strip">${this._strip.map((f, i) => `<button data-frame="${i}" aria-label="${Math.round(f.t)} sn"><img src="${esc(f.src)}" alt=""></button>`).join("")}</div>` : ""}
       <div class="nav">
         <button class="icon-btn" data-nav="-1" aria-label="Önceki" ${this._idx > 0 ? "" : "disabled"}><ha-icon icon="mdi:chevron-left"></ha-icon></button>
         <div class="mid">${n ? `${this._idx + 1} / ${n}` : ""}${date ? ` · ${esc(date)}` : ""}${this._info?.link ? ` · <a href="${esc(this._info.link)}" target="_blank" rel="noopener">Immich'te aç</a>` : ""}</div>
@@ -258,6 +296,10 @@ class GungorsImmichCard extends HTMLElement {
     const root = this.shadowRoot;
     root.querySelector("[data-list]")?.addEventListener("change", (e) => { this._list = e.target.value; this._loadItems(); });
     root.querySelectorAll("[data-nav]").forEach((el) => el.addEventListener("click", () => this._show(this._idx + Number(el.dataset.nav))));
+    root.querySelectorAll("[data-frame]").forEach((el) => el.addEventListener("click", () => {
+      const f = this._strip?.[Number(el.dataset.frame)];
+      if (f && this._plyr) { this._plyr.currentTime = f.t; this._plyr.pause(); }
+    }));
     root.querySelectorAll("[data-person]").forEach((el) => el.addEventListener("click", () => { const p = el.dataset.person; this._picked ||= new Set(); this._picked.has(p) ? this._picked.delete(p) : this._picked.add(p); this._render(); }));
     root.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => this._press(el.dataset.act)));
     this._fit();
