@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -34,7 +34,7 @@ ha-card{padding:12px;color:var(--primary-text-color)}
 .tile .ds{font-size:.8rem;color:var(--secondary-text-color)}
 .pick{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);font:inherit;min-height:40px}
-.rulecard{display:flex;flex-direction:column;box-sizing:border-box;height:calc(100vh - 72px);height:calc(100dvh - 72px);min-height:420px;overflow:hidden}
+.rulecard{display:flex;flex-direction:column;box-sizing:border-box;height:calc(100dvh - 120px);min-height:420px;overflow:hidden}
 .rulecard>*{flex:none}
 .rulecard>.stage{flex:1 1 0;min-height:0;height:auto}
 .stage{position:relative;background:#000;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;height:min(62vh,640px);min-height:120px}
@@ -255,7 +255,25 @@ class GungorsImmichCard extends HTMLElement {
     root.querySelector("[data-list]")?.addEventListener("change", (e) => { this._list = e.target.value; this._loadItems(); });
     root.querySelectorAll("[data-nav]").forEach((el) => el.addEventListener("click", () => this._show(this._idx + Number(el.dataset.nav))));
     root.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => this._press(el.dataset.act)));
+    this._fit();
     this._mountVideo();
+  }
+
+  // the card ends where the visible screen ends (header, status and navigation bars differ per device)
+  _fit() {
+    const card = this.shadowRoot.querySelector(".rulecard");
+    if (!card) return;
+    const size = () => {
+      const top = card.getBoundingClientRect().top;
+      const vh = window.visualViewport?.height || window.innerHeight;
+      card.style.height = `${Math.max(420, Math.floor(vh - top - 24))}px`;
+    };
+    size();
+    if (!this._onResize) {
+      this._onResize = () => this.isConnected && this._fit();
+      window.addEventListener("resize", this._onResize);
+      window.visualViewport?.addEventListener("resize", this._onResize);
+    }
   }
 }
 
