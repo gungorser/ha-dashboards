@@ -3,7 +3,7 @@
 // from the browser cache.
 // kiosk-mode.js: NemesisRE/kiosk-mode v15.0.0 (MIT, unchanged), vendored because HACS cannot download its
 // release assets. It hides the header and sidebar only when the URL has ?kiosk (the TV's Fully Kiosk).
-const CARDS = ["gungors-rooms-card.js", "gungors-program-card.js", "gungors-floor-card.js", "kiosk-mode.js"];
+const CARDS = ["gungors-rooms-card.js", "gungors-program-card.js", "gungors-floor-card.js", "gungors-immich-card.js", "kiosk-mode.js"];
 const query = new URL(import.meta.url).search;
 
 for (const file of CARDS) {
