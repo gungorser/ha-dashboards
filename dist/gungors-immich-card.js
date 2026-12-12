@@ -1,14 +1,24 @@
-// gungors-immich-card — browse the photos and videos of an Immich rule one by one (previous /
-// next, image or video) with the rule's action buttons below. One card for every rule: the rule
-// tabs, their lists and buttons come from gungors (websocket `gungors/immich_rules`, defined in
-// ha-integrations `immich_ui.py`), the media through gungors' proxy (`/api/gungors/immich/<id>/...`,
-// fetched with a signed path), so no Immich key reaches the browser.
-// Two pages, one card: `page: rules` (default) shows a tile per rule (icon, name, how many photos wait, description) that opens the
-// rule's own page; `page: rule` (a subview) browses the rule named by the URL's `?rule=<id>`.
-// In this version the buttons write nothing: a press only shows what it will do.
+// gungors-immich-card — browse the photos and videos of an Immich rule one by one: a title with the
+// progress "(24/155)", the shown photo or video (previous / next), the rule's explanation and its
+// buttons. The rules (title, explanation, buttons with their actions, which photos) are YAML in ha-configs
+// `gungors/immich_rules.yaml`; gungors (ha-integrations `immich_ui.py`, websocket `gungors/immich_*`)
+// serves them and applies a button's action, and serves the media through a proxy
+// (`/api/gungors/immich/<id>/...`, fetched with a signed path): no Immich key reaches the browser.
+// Two pages, one card: `page: rules` (default) shows a tile per rule (icon, name with how many photos
+// wait, description) that opens the rule's own page; `page: rule` (a subview) shows the rule named by
+// the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "0.4.0";
+const VERSION = "1.0.0";
+// Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
+// the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
+const PLYR = new URL("./plyr/", import.meta.url);
+const PLYR_QUERY = new URL(import.meta.url).search;
+let plyrLoad = null;
+const loadPlyr = () => (plyrLoad ||= Promise.all([
+  import(new URL("plyr.min.mjs" + PLYR_QUERY, PLYR).href),
+  fetch(new URL("plyr.css" + PLYR_QUERY, PLYR)).then((r) => r.text()),
+]).then(([m, css]) => ({ Plyr: m.default, css })));
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -39,7 +49,10 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .btn.success{background:var(--success-color,#43a047);border-color:var(--success-color,#43a047);color:#fff}
 .btn.danger{background:var(--error-color);border-color:var(--error-color);color:#fff}
 .btn:disabled{opacity:.45;cursor:default}
-.todo{margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--secondary-background-color);font-size:.875rem;color:var(--secondary-text-color)}
+.title{font-size:1.15rem;font-weight:500;margin:0 0 8px}
+.expl{margin:8px 0;padding:8px 10px;border-radius:6px;background:var(--secondary-background-color);font-size:.9rem;color:var(--primary-text-color)}
+.stage .plyr{width:100%;height:100%}
+.stage .plyr video{max-height:100%}
 .err{padding:8px 10px;margin:8px 0;border-radius:6px;border:1px solid var(--error-color);color:var(--error-color);font-size:.875rem}
 button:focus-visible,select:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
 `;
@@ -57,7 +70,9 @@ class GungorsImmichCard extends HTMLElement {
     this._info = null;     // {type, date, name, link} of the current item
     this._src = null;      // signed media URL of the current item
     this._error = null;
-    this._todo = null;
+    this._busy = false;
+    this._player = null;
+    this._plyr = null;
     this._loading = false;
     this._token = 0;       // drops answers of an earlier selection
   }
@@ -80,7 +95,7 @@ class GungorsImmichCard extends HTMLElement {
     try {
       this._rules = (await this._hass.callWS({ type: "gungors/immich_rules" })).rules;
       this._error = null;
-      if (this._page === "rules") this._loadCounts();
+      this._loadCounts(this._page === "rule" ? new URLSearchParams(location.search).get("rule") : null);
       if (this._page === "rule") {
         const id = new URLSearchParams(location.search).get("rule");
         if (this._rules.some((r) => r.id === id)) await this._selectRule(id);
@@ -93,18 +108,19 @@ class GungorsImmichCard extends HTMLElement {
   }
 
   // one at a time: each count walks the rule's photos in Immich
-  async _loadCounts() {
-    for (const r of this._rules) {
-      try { this._counts[r.id] = (await this._hass.callWS({ type: "gungors/immich_count", rule: r.id })).count; }
-      catch (e) { this._counts[r.id] = null; }
+  async _loadCounts(only) {
+    for (const r of this._rules.filter((x) => !only || x.id === only)) {
+      try {
+        const c = await this._hass.callWS({ type: "gungors/immich_count", rule: r.id });
+        this._counts[r.id] = c.count; (this._totals ||= {})[r.id] = c.total;
+      } catch (e) { this._counts[r.id] = null; }
       this._render();
     }
   }
 
   async _selectRule(id) {
     this._rule = id;
-    this._todo = null;
-    const lists = this._ruleObj?.lists || [];
+        const lists = this._ruleObj?.lists || [];
     this._list = lists[0]?.id ?? null;
     await this._loadItems();
   }
@@ -128,12 +144,11 @@ class GungorsImmichCard extends HTMLElement {
 
   async _show(idx) {
     const token = ++this._token;
-    this._idx = idx; this._info = null; this._src = null; this._todo = null;
-    const id = this._items[idx];
+    this._idx = idx; this._info = null; this._src = null;     const id = this._items[idx];
     this._render();
     if (!id) return;
     try {
-      const info = await this._hass.callWS({ type: "gungors/immich_asset", id });
+      const info = await this._hass.callWS({ type: "gungors/immich_asset", asset: id });
       const path = `/api/gungors/immich/${id}/${info.type === "video" ? "video" : "thumbnail"}`;
       const signed = await this._hass.callWS({ type: "auth/sign_path", path, expires: 3600 });
       if (token !== this._token) return;
@@ -143,6 +158,42 @@ class GungorsImmichCard extends HTMLElement {
       this._error = e?.message || String(e);
     }
     this._render();
+  }
+
+  async _press(id) {
+    const button = this._ruleObj?.buttons.find((b) => b.id === id);
+    const asset = this._items[this._idx];
+    if (!button || !asset || this._busy) return;
+    if (button.confirm && !window.confirm(button.confirm)) return;
+    this._busy = true; this._error = null; this._render();
+    try {
+      await this._hass.callWS({ type: "gungors/immich_action", rule: this._rule, button: id, asset });
+      this._items.splice(this._idx, 1);   // done with it: the list shrinks, the next photo takes its place
+      if (this._idx >= this._items.length) this._idx = Math.max(0, this._items.length - 1);
+      this._counts[this._rule] = (this._counts[this._rule] ?? 1) - 1;
+      this._busy = false;
+      await this._show(this._idx);
+    } catch (e) {
+      this._busy = false;
+      this._error = e?.message || String(e);
+      this._render();
+    }
+  }
+
+  // the Plyr player of the shown video (the shadow DOM is rebuilt on every render)
+  async _mountVideo() {
+    this._plyr?.destroy?.(); this._plyr = null;
+    const video = this.shadowRoot.querySelector("video");
+    if (!video) return;
+    const token = this._token;
+    try {
+      const { Plyr, css } = await loadPlyr();
+      if (token !== this._token || !video.isConnected) return;
+      if (!this.shadowRoot.querySelector("style[data-plyr]")) {
+        const st = document.createElement("style"); st.dataset.plyr = "1"; st.textContent = css; this.shadowRoot.prepend(st);
+      }
+      this._plyr = new Plyr(video, { iconUrl: new URL("plyr.svg" + PLYR_QUERY, PLYR).href, loadSprite: false, blankVideo: "data:,", ratio: null, fullscreen: { enabled: true, container: null } });
+    } catch (e) { /* the native controls stay */ }
   }
 
   _stageHtml() {
@@ -179,9 +230,13 @@ class GungorsImmichCard extends HTMLElement {
     const n = this._items.length;
     const date = this._info?.date ? new Date(this._info.date).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" }) : "";
     const opts = lists.map((l) => `<option value="${esc(l.id)}" ${l.id === this._list ? "selected" : ""}>${esc(l.name)}</option>`).join("");
-    const actions = (rule?.actions || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.name)}</button>`).join("");
-    const todo = this._todo ? `<div class="todo">Yapılacak: <b>${esc(this._todo)}</b>. Bu sürümde düğmeler hiçbir şey yazmıyor.</div>` : "";
+    const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && a.ready ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
+    const pending = this._counts[this._rule];
+    const total = this._totals?.[this._rule];
+    const progress = pending == null ? "" : total != null ? ` (${pending}/${total})` : ` (${pending})`;
+    this._plyr?.destroy?.(); this._plyr = null;
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>
+      ${rule ? `<div class="title">${esc(rule.title)}${esc(progress)}</div>` : ""}
       ${lists.length > 1 ? `<div class="pick"><select data-list>${opts}</select></div>` : ""}
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="stage">${this._stageHtml()}</div>
@@ -190,14 +245,14 @@ class GungorsImmichCard extends HTMLElement {
         <div class="mid">${n ? `${this._idx + 1} / ${n}` : ""}${date ? ` · ${esc(date)}` : ""}${this._info?.link ? ` · <a href="${esc(this._info.link)}" target="_blank" rel="noopener">Immich'te aç</a>` : ""}</div>
         <button class="icon-btn" data-nav="1" aria-label="Sonraki" ${this._idx < n - 1 ? "" : "disabled"}><ha-icon icon="mdi:chevron-right"></ha-icon></button>
       </div>
-      <div class="actions">${actions}</div>${todo}
+      ${rule?.explanation && this._src ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
+      <div class="actions">${actions}</div>
     </ha-card>`;
     const root = this.shadowRoot;
     root.querySelector("[data-list]")?.addEventListener("change", (e) => { this._list = e.target.value; this._loadItems(); });
     root.querySelectorAll("[data-nav]").forEach((el) => el.addEventListener("click", () => this._show(this._idx + Number(el.dataset.nav))));
-    root.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => {
-      this._todo = (rule.actions.find((a) => a.id === el.dataset.act) || {}).name; this._render();
-    }));
+    root.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => this._press(el.dataset.act)));
+    this._mountVideo();
   }
 }
 
