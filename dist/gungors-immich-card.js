@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -236,10 +236,9 @@ class GungorsImmichCard extends HTMLElement {
     const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && a.ready ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
     const pending = this._counts[this._rule];
     const total = this._totals?.[this._rule];
-    const progress = pending == null ? "" : total != null ? ` (${pending}/${total})` : ` (${pending})`;
     this._plyr?.destroy?.(); this._plyr = null;
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card class="rulecard">
-      ${rule ? `<div class="title">${esc(rule.title)}${esc(progress)}</div>` : ""}
+      ${rule ? `<div class="title">${esc(rule.title)}</div>` : ""}
       ${lists.length > 1 ? `<div class="pick"><select data-list>${opts}</select></div>` : ""}
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="stage">${this._stageHtml()}</div>
