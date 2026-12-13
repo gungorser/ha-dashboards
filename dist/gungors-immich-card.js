@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -61,6 +61,10 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .strip button{flex:1 0 56px;min-width:56px;padding:0;border:2px solid transparent;border-radius:6px;background:#000;cursor:pointer;overflow:hidden;line-height:0}
 .strip button.on{border-color:var(--primary-color)}
 .strip img{width:100%;height:64px;object-fit:cover}
+.titlerow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.titlerow .title{margin:0}
+.trash{background:none;border:0;color:var(--error-color);cursor:pointer;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+.trash:disabled{opacity:.4;cursor:default}
 .people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .chip{padding:8px 14px;border-radius:18px;border:1px solid var(--divider-color);background:none;color:var(--primary-text-color);font:inherit;cursor:pointer;min-height:40px}
 .chip.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
@@ -194,7 +198,9 @@ class GungorsImmichCard extends HTMLElement {
   _stripOn() { return this._ruleObj?.scrubber === "strip" && this._info?.type === "video"; }
 
   async _press(id) {
-    const button = this._ruleObj?.buttons.find((b) => b.id === id);
+    const button = id === "_delete"
+      ? (this._ruleObj?.delete ? { id, confirm: this._ruleObj.delete.confirm } : null)
+      : this._ruleObj?.buttons.find((b) => b.id === id);
     const asset = this._items[this._idx];
     if (!button || !asset || this._busy) return;
     if (button.confirm && !window.confirm(button.confirm)) return;
@@ -273,13 +279,13 @@ class GungorsImmichCard extends HTMLElement {
     const n = this._items.length;
     const date = this._info?.date ? new Date(this._info.date).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" }) : "";
     const opts = lists.map((l) => `<option value="${esc(l.id)}" ${l.id === this._list ? "selected" : ""}>${esc(l.name)}</option>`).join("");
-    const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && a.ready ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
+    const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && a.ready && !(a.needs_people && !this._picked?.size) ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
     const people = (rule?.people || []).map((p) => `<button class="chip ${this._picked?.has(p) ? "on" : ""}" data-person="${esc(p)}">${esc(p)}</button>`).join("");
     const pending = this._counts[this._rule];
     const total = this._totals?.[this._rule];
     this._plyr?.destroy?.(); this._plyr = null;
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card class="rulecard">
-      ${rule ? `<div class="title">${esc(rule.title)}</div>` : ""}
+      ${rule ? `<div class="titlerow"><div class="title">${esc(rule.title)}</div>${rule.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>` : ""}
       ${lists.length > 1 ? `<div class="pick"><select data-list>${opts}</select></div>` : ""}
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="stage">${this._stageHtml()}</div>
