@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.8.0";
+const VERSION = "1.9.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -147,7 +147,7 @@ class GungorsImmichCard extends HTMLElement {
 
   async _loadItems() {
     const token = ++this._token;
-    this._items = []; this._idx = 0; this._info = null; this._src = null;
+    this._items = []; this._idx = 0; this._done = 0; this._info = null; this._src = null;
     if (this._list == null) { this._render(); return; }
     this._loading = true; this._render();
     try {
@@ -159,6 +159,7 @@ class GungorsImmichCard extends HTMLElement {
       this._error = e?.message || String(e);
     }
     this._loading = false;
+    this._loadCounts(this._rule);   // the tile's number is the list's real size (and "computing" shows when it is not ready)
     await this._show(0);
   }
 
@@ -213,6 +214,7 @@ class GungorsImmichCard extends HTMLElement {
     this._busy = true; this._error = null; this._render();
     try {
       await this._hass.callWS({ type: "gungors/immich_action", rule: this._rule, button: id, asset, ...(this._ruleObj?.people?.length ? { people: [...(this._picked || [])] } : {}) });
+      this._done = (this._done || 0) + 1;   // the position counts the photos done in this visit: 2/675 after the first
       this._items.splice(this._idx, 1);   // done with it: the list shrinks, the next photo takes its place
       if (this._idx >= this._items.length) this._idx = Math.max(0, this._items.length - 1);
       this._counts[this._rule] = (this._counts[this._rule] ?? 1) - 1;
@@ -299,7 +301,7 @@ class GungorsImmichCard extends HTMLElement {
       ${this._stripOn() && this._strip?.length ? `<div class="strip">${this._strip.map((f, i) => `<button data-frame="${i}" aria-label="${Math.round(f.t)} sn"><img src="${esc(f.src)}" alt=""></button>`).join("")}</div>` : ""}
       <div class="nav">
         <button class="icon-btn" data-nav="-1" aria-label="Önceki" ${this._idx > 0 ? "" : "disabled"}><ha-icon icon="mdi:chevron-left"></ha-icon></button>
-        <div class="mid">${n ? `${this._idx + 1} / ${n}` : ""}${date ? ` · ${esc(date)}` : ""}${this._info?.link ? ` · <a href="${esc(this._info.link)}" target="_blank" rel="noopener">Immich'te aç</a>` : ""}</div>
+        <div class="mid">${n ? `${this._idx + 1 + (this._done || 0)} / ${n + (this._done || 0)}` : ""}${date ? ` · ${esc(date)}` : ""}${this._info?.link ? ` · <a href="${esc(this._info.link)}" target="_blank" rel="noopener">Immich'te aç</a>` : ""}</div>
         <button class="icon-btn" data-nav="1" aria-label="Sonraki" ${this._idx < n - 1 ? "" : "disabled"}><ha-icon icon="mdi:chevron-right"></ha-icon></button>
       </div>
       ${rule?.explanation && this._src ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
