@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.9.3";
+const VERSION = "1.9.4";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -38,7 +38,7 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .rulecard>*{flex:none}
 .rulecard>.stage{flex:1 1 0;min-height:0;height:auto}
 .stage{position:relative;background:#000;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;height:min(62vh,640px);min-height:120px}
-.stage img,.stage video{width:100%;height:100%;object-fit:contain}
+.stage img,.stage video{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain}
 .msg{color:var(--secondary-text-color);padding:24px;text-align:center}
 .stage .msg{color:#bbb}
 .stage .owner{position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:2px 8px;border-radius:10px}
@@ -56,7 +56,7 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .btn:disabled{opacity:.45;cursor:default}
 .title{font-size:1.15rem;font-weight:500;margin:0 0 8px}
 .expl{margin:8px 0;padding:8px 10px;border-radius:6px;background:var(--secondary-background-color);font-size:.9rem;color:var(--primary-text-color)}
-.stage .plyr{width:100%;height:100%}
+.stage .plyr{position:absolute;top:0;left:0;right:0;bottom:0;width:100%;height:100%}
 .stage .plyr video{max-height:100%}
 .err{padding:8px 10px;margin:8px 0;border-radius:6px;border:1px solid var(--error-color);color:var(--error-color);font-size:.875rem}
 .strip{display:flex;gap:4px;margin:8px 0;overflow-x:auto}
