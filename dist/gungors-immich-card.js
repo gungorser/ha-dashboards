@@ -9,7 +9,11 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.9.4";
+// A rule with `commit` (the face rule) is a session: a name chip writes or removes the person's tag at
+// once, arrow keys / buttons walk the photos, Save commits the photos looked at (gungors adds the
+// `committed` tag, which takes them off the list for good), Cancel forgets the session position.
+// The place where the session stopped is shown again on the next visit.
+const VERSION = "1.10.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -68,6 +72,9 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .trash{background:none;border:0;color:var(--error-color);cursor:pointer;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
 .trash:disabled{opacity:.4;cursor:default}
 .people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.savebar{display:flex;gap:8px;margin-top:8px}
+.savebar .btn{flex:1 1 0}
+.note{font-size:.85rem;color:var(--secondary-text-color);margin:4px 0}
 .chip{padding:8px 14px;border-radius:18px;border:1px solid var(--divider-color);background:none;color:var(--primary-text-color);font:inherit;cursor:pointer;min-height:40px}
 .chip.on{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
 button:focus-visible,select:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
@@ -92,6 +99,12 @@ class GungorsImmichCard extends HTMLElement {
     this._loading = false;
     this._token = 0;       // drops answers of an earlier selection
   }
+
+  connectedCallback() {
+    this._keys ||= (e) => this._onKey(e);
+    window.addEventListener("keydown", this._keys);
+  }
+  disconnectedCallback() { window.removeEventListener("keydown", this._keys); }
 
   setConfig(config) { this._config = config || {}; }
   getCardSize() { return 8; }
@@ -147,20 +160,22 @@ class GungorsImmichCard extends HTMLElement {
 
   async _loadItems() {
     const token = ++this._token;
+    let start = 0;
     this._items = []; this._idx = 0; this._done = 0; this._info = null; this._src = null;
     if (this._list == null) { this._render(); return; }
     this._loading = true; this._render();
     try {
-      const items = (await this._hass.callWS({ type: "gungors/immich_items", rule: this._rule, list: this._list })).items;
+      const res = await this._hass.callWS({ type: "gungors/immich_items", rule: this._rule, list: this._list });
       if (token !== this._token) return;
-      this._items = items; this._error = null;
+      this._items = res.items; this._error = null;
+      start = Math.max(0, res.items.indexOf(res.position));   // an unfinished session: where it stopped
     } catch (e) {
       if (token !== this._token) return;
       this._error = e?.message || String(e);
     }
     this._loading = false;
     this._loadCounts(this._rule);   // the tile's number is the list's real size (and "computing" shows when it is not ready)
-    await this._show(0);
+    await this._show(start);
   }
 
   async _show(idx) {
@@ -175,7 +190,7 @@ class GungorsImmichCard extends HTMLElement {
     }
     if (!id) { this._switching = false; this._render(); return; }
     try {
-      const info = await this._hass.callWS({ type: "gungors/immich_asset", asset: id });
+      const info = await this._hass.callWS({ type: "gungors/immich_asset", asset: id, ...(this._ruleObj?.commit ? { rule: this._rule } : {}) });
       const path = `/api/gungors/immich/${id}/${info.type === "video" ? "video" : "thumbnail"}`;
       const signed = await this._hass.callWS({ type: "auth/sign_path", path, expires: 3600 });
       let poster = null;
@@ -184,6 +199,10 @@ class GungorsImmichCard extends HTMLElement {
       }
       if (token !== this._token) return;
       this._info = info; this._src = signed.path; this._poster = poster; this._strip = null; this._error = null;
+      if (this._ruleObj?.commit) {
+        this._picked = new Set(info.people || []);   // the names already on the photo
+        this._hass.callWS({ type: "gungors/immich_visit", rule: this._rule, asset: id }).catch(() => {});   // the session stands here now
+      }
       if (info.type === "video" && this._ruleObj?.scrubber === "strip") this._loadStrip(id, token);
     } catch (e) {
       if (token !== this._token) return;
@@ -225,6 +244,63 @@ class GungorsImmichCard extends HTMLElement {
   }
 
   _stripOn() { return this._ruleObj?.scrubber === "strip" && this._info?.type === "video"; }
+
+  // a name chip: the tag is written (or taken off this photo) at once; the chip follows the answer
+  async _togglePerson(p) {
+    this._picked ||= new Set();
+    if (!this._ruleObj?.commit) { this._picked.has(p) ? this._picked.delete(p) : this._picked.add(p); this._patchControls(); return; }
+    const asset = this._items[this._idx];
+    if (!asset || this._busy || this._switching) return;
+    const on = !this._picked.has(p);
+    this._busy = true; this._error = null;
+    try {
+      await this._hass.callWS({ type: "gungors/immich_person", rule: this._rule, asset, person: p, on });
+      on ? this._picked.add(p) : this._picked.delete(p);
+    } catch (e) { this._error = e?.message || String(e); }
+    this._busy = false;
+    this._patchControls();
+  }
+
+  async _save() {
+    if (this._busy) return;
+    this._busy = true; this._error = null; this._notice = null; this._render();
+    try {
+      const r = await this._hass.callWS({ type: "gungors/immich_commit", rule: this._rule });
+      this._notice = r.failed ? `${r.written} / ${r.total} fotoğraf kaydedildi, ${r.failed} tanesi yazılamadı (oturumda kaldı).` : `${r.written} fotoğraf kaydedildi.`;
+      this._busy = false;
+      await this._loadItems();
+    } catch (e) {
+      this._busy = false;
+      this._error = e?.message || String(e);
+      this._render();
+    }
+  }
+
+  async _cancel() {
+    if (this._busy) return;
+    this._busy = true; this._error = null; this._notice = null; this._render();
+    try {
+      await this._hass.callWS({ type: "gungors/immich_cancel", rule: this._rule });
+      this._notice = "Oturum bırakıldı; isimler etiketlerde duruyor, fotoğraflar tekrar sorulur.";
+      this._busy = false;
+      await this._loadItems();
+    } catch (e) {
+      this._busy = false;
+      this._error = e?.message || String(e);
+      this._render();
+    }
+  }
+
+  _onKey(e) {
+    if (this._page !== "rule" || !this._ruleObj?.commit || !this.isConnected) return;
+    if (e.target?.matches?.("input,textarea,select") || e.ctrlKey || e.metaKey || e.altKey) return;
+    const to = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!to || this._busy) return;
+    const next = this._idx + to;
+    if (next < 0 || next >= this._items.length) return;
+    e.preventDefault();
+    this._show(next);
+  }
 
   async _press(id) {
     const button = id === "_delete"
@@ -323,12 +399,14 @@ class GungorsImmichCard extends HTMLElement {
       ${this._stripOn() && !this._strip ? `<div class="strip" style="height:64px"></div>` : ""}${this._stripOn() && this._strip?.length ? `<div class="strip">${this._strip.map((f, i) => `<button data-frame="${i}" aria-label="${Math.round(f.t)} sn"><img src="${esc(f.src)}" alt=""></button>`).join("")}</div>` : ""}
       <div class="nav">
         <button class="icon-btn" data-nav="-1" aria-label="Önceki" ${this._idx > 0 ? "" : "disabled"}><ha-icon icon="mdi:chevron-left"></ha-icon></button>
-        <div class="mid">${n ? `${this._idx + 1 + (this._done || 0)} / ${n + (this._done || 0)}` : ""}${date ? ` · ${esc(date)}` : ""}${this._info?.link ? ` · <a href="${esc(this._info.link)}" target="_blank" rel="noopener">Immich'te aç</a>` : ""}</div>
+        <div class="mid">${n ? `${this._idx + 1 + (rule?.commit ? 0 : this._done || 0)} / ${n + (rule?.commit ? 0 : this._done || 0)}` : ""}${date ? ` · ${esc(date)}` : ""}${this._info?.link ? ` · <a href="${esc(this._info.link)}" target="_blank" rel="noopener">Immich'te aç</a>` : ""}</div>
         <button class="icon-btn" data-nav="1" aria-label="Sonraki" ${this._idx < n - 1 ? "" : "disabled"}><ha-icon icon="mdi:chevron-right"></ha-icon></button>
       </div>
       ${rule?.explanation ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
       ${people ? `<div class="people">${people}</div>` : ""}
+      ${this._notice ? `<div class="note">${esc(this._notice)}</div>` : ""}
       <div class="actions">${actions}${rule?.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy && !this._switching ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>
+      ${rule?.commit ? `<div class="savebar"><button class="btn" data-cancel ${this._busy ? "disabled" : ""}><ha-icon icon="mdi:close"></ha-icon>İptal</button><button class="btn primary" data-save ${this._busy ? "disabled" : ""}><ha-icon icon="mdi:content-save"></ha-icon>Kaydet</button></div>` : ""}
     </ha-card>`;
     const root = this.shadowRoot;
     root.querySelector("[data-list]")?.addEventListener("change", (e) => { this._list = e.target.value; this._loadItems(); });
@@ -337,7 +415,9 @@ class GungorsImmichCard extends HTMLElement {
       const f = this._strip?.[Number(el.dataset.frame)];
       if (f && this._plyr) { this._plyr.currentTime = f.t; this._plyr.pause(); }
     }));
-    root.querySelectorAll("[data-person]").forEach((el) => el.addEventListener("click", () => { const p = el.dataset.person; this._picked ||= new Set(); this._picked.has(p) ? this._picked.delete(p) : this._picked.add(p); this._patchControls(); }));
+    root.querySelectorAll("[data-person]").forEach((el) => el.addEventListener("click", () => this._togglePerson(el.dataset.person)));
+    root.querySelector("[data-save]")?.addEventListener("click", () => this._save());
+    root.querySelector("[data-cancel]")?.addEventListener("click", () => this._cancel());
     root.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => this._press(el.dataset.act)));
     this._fit();
     this._mountVideo();
