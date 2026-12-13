@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -128,7 +128,11 @@ class GungorsImmichCard extends HTMLElement {
     for (const r of this._rules.filter((x) => !only || x.id === only)) {
       try {
         const c = await this._hass.callWS({ type: "gungors/immich_count", rule: r.id });
-        this._counts[r.id] = c.count; (this._totals ||= {})[r.id] = c.total;
+        const was = this._computing?.[r.id];
+        (this._computing ||= {})[r.id] = !!c.computing;   // the queue of this rule is not computed yet (after a restart)
+        if (was && !c.computing && this._rule === r.id) this._selectRule(r.id);   // the list is ready now
+        this._counts[r.id] = c.computing ? null : c.count; (this._totals ||= {})[r.id] = c.total;
+        if (c.computing) setTimeout(() => this._loadCounts(r.id), 5000);
       } catch (e) { this._counts[r.id] = null; }
       this._render();
     }
@@ -250,7 +254,7 @@ class GungorsImmichCard extends HTMLElement {
   _stageHtml() {
     if (this._loading) return `<div class="msg">Yükleniyor…</div>`;
     if (this._list == null) return `<div class="msg">Bu kural için liste yok.</div>`;
-    if (!this._items.length) return `<div class="msg">Bu listede fotoğraf yok.</div>`;
+    if (!this._items.length) return `<div class="msg">${this._computing?.[this._rule] ? "Liste hesaplanıyor…" : "Bu listede fotoğraf yok."}</div>`;
     if (!this._src) return `<div class="msg">${this._error ? "Gösterilemedi." : "Yükleniyor…"}</div>`;
     if (this._info?.type === "video") return `<video src="${esc(this._src)}" ${this._poster ? `poster="${esc(this._poster)}"` : ""} ${this._stripOn() ? "muted" : ""} controls playsinline preload="metadata"></video>`;
     return `<img src="${esc(this._src)}" alt="">`;
@@ -265,7 +269,7 @@ class GungorsImmichCard extends HTMLElement {
   _renderRules() {
     const tiles = (this._rules || []).map((r) => `<button class="tile" data-open="${esc(r.id)}">
       <span class="ico"><ha-icon icon="${esc(r.icon)}"></ha-icon></span>
-      <span class="tx"><span class="nm">${esc(r.name)}${this._counts[r.id] != null ? ` (${this._counts[r.id]})` : ""}</span>${r.description ? `<span class="ds">${esc(r.description)}</span>` : ""}</span></button>`).join("");
+      <span class="tx"><span class="nm">${esc(r.name)}${this._computing?.[r.id] ? " (hesaplanıyor…)" : this._counts[r.id] != null ? ` (${this._counts[r.id]})` : ""}</span>${r.description ? `<span class="ds">${esc(r.description)}</span>` : ""}</span></button>`).join("");
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="tiles">${tiles || `<div class="msg">${this._rules ? "Kural yok." : "Yükleniyor…"}</div>`}</div></ha-card>`;
