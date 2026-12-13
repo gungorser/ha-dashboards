@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.9.2";
+const VERSION = "1.9.3";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -43,7 +43,7 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .stage .msg{color:#bbb}
 .stage .owner{position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:2px 8px;border-radius:10px}
 .nav{display:flex;align-items:center;gap:8px;margin:8px 0}
-.nav .mid{flex:1;text-align:center;font-size:.875rem;color:var(--secondary-text-color);min-width:0}
+.nav .mid{flex:1;text-align:center;font-size:.875rem;color:var(--secondary-text-color);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.4em}
 .nav .mid a{color:var(--primary-color);text-decoration:none}
 .icon-btn{background:var(--secondary-background-color);border:0;width:48px;height:48px;border-radius:50%;color:var(--primary-text-color);cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none}
 .icon-btn:disabled{opacity:.4;cursor:default}
@@ -320,13 +320,13 @@ class GungorsImmichCard extends HTMLElement {
       ${lists.length > 1 ? `<div class="pick"><select data-list>${opts}</select></div>` : ""}
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="stage">${who && this._src ? `<span class="owner">${esc(who)}</span>` : ""}${this._stageHtml()}</div>
-      ${this._stripOn() && this._strip?.length ? `<div class="strip">${this._strip.map((f, i) => `<button data-frame="${i}" aria-label="${Math.round(f.t)} sn"><img src="${esc(f.src)}" alt=""></button>`).join("")}</div>` : ""}
+      ${this._stripOn() && !this._strip ? `<div class="strip" style="height:64px"></div>` : ""}${this._stripOn() && this._strip?.length ? `<div class="strip">${this._strip.map((f, i) => `<button data-frame="${i}" aria-label="${Math.round(f.t)} sn"><img src="${esc(f.src)}" alt=""></button>`).join("")}</div>` : ""}
       <div class="nav">
         <button class="icon-btn" data-nav="-1" aria-label="Önceki" ${this._idx > 0 ? "" : "disabled"}><ha-icon icon="mdi:chevron-left"></ha-icon></button>
         <div class="mid">${n ? `${this._idx + 1 + (this._done || 0)} / ${n + (this._done || 0)}` : ""}${date ? ` · ${esc(date)}` : ""}${this._info?.link ? ` · <a href="${esc(this._info.link)}" target="_blank" rel="noopener">Immich'te aç</a>` : ""}</div>
         <button class="icon-btn" data-nav="1" aria-label="Sonraki" ${this._idx < n - 1 ? "" : "disabled"}><ha-icon icon="mdi:chevron-right"></ha-icon></button>
       </div>
-      ${rule?.explanation && this._src ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
+      ${rule?.explanation ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
       ${people ? `<div class="people">${people}</div>` : ""}
       <div class="actions">${actions}${rule?.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy && !this._switching ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>
     </ha-card>`;
