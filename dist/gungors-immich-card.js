@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -47,7 +47,8 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .nav .mid a{color:var(--primary-color);text-decoration:none}
 .icon-btn{background:var(--secondary-background-color);border:0;width:48px;height:48px;border-radius:50%;color:var(--primary-text-color);cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none}
 .icon-btn:disabled{opacity:.4;cursor:default}
-.actions{display:flex;flex-wrap:wrap;gap:8px}
+.actions{display:flex;flex-wrap:nowrap;align-items:center;gap:8px}
+.actions .btn{flex:1 1 0;min-width:0}
 .btn{flex:1 1 120px;padding:10px 14px;border-radius:8px;border:1px solid var(--divider-color);background:none;color:var(--primary-text-color);font:inherit;cursor:pointer;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px}
 .btn.primary{background:var(--primary-color);border-color:var(--primary-color);color:var(--text-primary-color,#fff)}
 .btn.success{background:var(--success-color,#43a047);border-color:var(--success-color,#43a047);color:#fff}
@@ -287,7 +288,7 @@ class GungorsImmichCard extends HTMLElement {
     const total = this._totals?.[this._rule];
     this._plyr?.destroy?.(); this._plyr = null;
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card class="rulecard">
-      ${rule ? `<div class="titlerow"><div class="title">${esc(rule.title)}</div>${rule.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>` : ""}
+      ${rule ? `<div class="titlerow"><div class="title">${esc(rule.title)}</div></div>` : ""}
       ${lists.length > 1 ? `<div class="pick"><select data-list>${opts}</select></div>` : ""}
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="stage">${who && this._src ? `<span class="owner">${esc(who)}</span>` : ""}${this._stageHtml()}</div>
@@ -299,7 +300,7 @@ class GungorsImmichCard extends HTMLElement {
       </div>
       ${rule?.explanation && this._src ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
       ${people ? `<div class="people">${people}</div>` : ""}
-      <div class="actions">${actions}</div>
+      <div class="actions">${actions}${rule?.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>
     </ha-card>`;
     const root = this.shadowRoot;
     root.querySelector("[data-list]")?.addEventListener("change", (e) => { this._list = e.target.value; this._loadItems(); });
