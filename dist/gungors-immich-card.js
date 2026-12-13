@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.9.0";
+const VERSION = "1.9.1";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -165,9 +165,15 @@ class GungorsImmichCard extends HTMLElement {
 
   async _show(idx) {
     const token = ++this._token;
-    this._idx = idx; this._info = null; this._src = null; this._poster = null; this._strip = null; this._picked = new Set();    const id = this._items[idx];
-    this._render();
-    if (!id) return;
+    const keep = !!this._src && !!this._items[idx];   // the shown photo stays until the next one is ready (no blank flash)
+    this._idx = idx; this._picked = new Set();
+    const id = this._items[idx];
+    this._switching = true;
+    if (keep) { this._patchControls(); } else {
+      this._info = null; this._src = null; this._poster = null; this._strip = null;
+      this._render();
+    }
+    if (!id) { this._switching = false; this._render(); return; }
     try {
       const info = await this._hass.callWS({ type: "gungors/immich_asset", asset: id });
       const path = `/api/gungors/immich/${id}/${info.type === "video" ? "video" : "thumbnail"}`;
@@ -177,13 +183,29 @@ class GungorsImmichCard extends HTMLElement {
         poster = (await this._hass.callWS({ type: "auth/sign_path", path: `/api/gungors/immich/${id}/thumbnail`, expires: 3600 })).path;
       }
       if (token !== this._token) return;
-      this._info = info; this._src = signed.path; this._poster = poster; this._error = null;
+      this._info = info; this._src = signed.path; this._poster = poster; this._strip = null; this._error = null;
       if (info.type === "video" && this._ruleObj?.scrubber === "strip") this._loadStrip(id, token);
     } catch (e) {
       if (token !== this._token) return;
       this._error = e?.message || String(e);
+      this._info = null; this._src = null;
     }
+    this._switching = false;
     this._render();
+  }
+
+  // person chips and button states only (a full render would rebuild the photo and make the page jump)
+  _patchControls() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-person]").forEach((el) => el.classList.toggle("on", !!this._picked?.has(el.dataset.person)));
+    const rule = this._ruleObj;
+    const ready = this._src && !this._busy && !this._switching;
+    (rule?.buttons || []).forEach((a) => {
+      const el = root.querySelector(`[data-act="${CSS.escape(a.id)}"]`);
+      if (el) el.disabled = !(ready && a.ready && !(a.needs_people && !this._picked?.size));
+    });
+    const del = root.querySelector('[data-act="_delete"]');
+    if (del) del.disabled = !ready;
   }
 
   // the frame strip of a video (made by gungors on first use): [{t, src}]
@@ -209,9 +231,9 @@ class GungorsImmichCard extends HTMLElement {
       ? (this._ruleObj?.delete ? { id, confirm: this._ruleObj.delete.confirm } : null)
       : this._ruleObj?.buttons.find((b) => b.id === id);
     const asset = this._items[this._idx];
-    if (!button || !asset || this._busy) return;
+    if (!button || !asset || this._busy || this._switching) return;
     if (button.confirm && !window.confirm(button.confirm)) return;
-    this._busy = true; this._error = null; this._render();
+    this._busy = true; this._error = null; this._patchControls();
     try {
       await this._hass.callWS({ type: "gungors/immich_action", rule: this._rule, button: id, asset, ...(this._ruleObj?.people?.length ? { people: [...(this._picked || [])] } : {}) });
       this._done = (this._done || 0) + 1;   // the position counts the photos done in this visit: 2/675 after the first
@@ -288,7 +310,7 @@ class GungorsImmichCard extends HTMLElement {
     const who = this._info?.source || (this._info?.owner_name ? this._info.owner_name.charAt(0).toUpperCase() + this._info.owner_name.slice(1) : "");
     const date = this._info?.date ? new Date(this._info.date).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" }) : "";
     const opts = lists.map((l) => `<option value="${esc(l.id)}" ${l.id === this._list ? "selected" : ""}>${esc(l.name)}</option>`).join("");
-    const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && a.ready && !(a.needs_people && !this._picked?.size) ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
+    const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && !this._switching && a.ready && !(a.needs_people && !this._picked?.size) ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
     const people = (rule?.people || []).map((p) => `<button class="chip ${this._picked?.has(p) ? "on" : ""}" data-person="${esc(p)}">${esc(p)}</button>`).join("");
     const pending = this._counts[this._rule];
     const total = this._totals?.[this._rule];
@@ -306,7 +328,7 @@ class GungorsImmichCard extends HTMLElement {
       </div>
       ${rule?.explanation && this._src ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
       ${people ? `<div class="people">${people}</div>` : ""}
-      <div class="actions">${actions}${rule?.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>
+      <div class="actions">${actions}${rule?.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy && !this._switching ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>
     </ha-card>`;
     const root = this.shadowRoot;
     root.querySelector("[data-list]")?.addEventListener("change", (e) => { this._list = e.target.value; this._loadItems(); });
@@ -315,7 +337,7 @@ class GungorsImmichCard extends HTMLElement {
       const f = this._strip?.[Number(el.dataset.frame)];
       if (f && this._plyr) { this._plyr.currentTime = f.t; this._plyr.pause(); }
     }));
-    root.querySelectorAll("[data-person]").forEach((el) => el.addEventListener("click", () => { const p = el.dataset.person; this._picked ||= new Set(); this._picked.has(p) ? this._picked.delete(p) : this._picked.add(p); this._render(); }));
+    root.querySelectorAll("[data-person]").forEach((el) => el.addEventListener("click", () => { const p = el.dataset.person; this._picked ||= new Set(); this._picked.has(p) ? this._picked.delete(p) : this._picked.add(p); this._patchControls(); }));
     root.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => this._press(el.dataset.act)));
     this._fit();
     this._mountVideo();
