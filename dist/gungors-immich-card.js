@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.9.1";
+const VERSION = "1.9.2";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -201,7 +201,7 @@ class GungorsImmichCard extends HTMLElement {
     const rule = this._ruleObj;
     const ready = this._src && !this._busy && !this._switching;
     (rule?.buttons || []).forEach((a) => {
-      const el = root.querySelector(`[data-act="${CSS.escape(a.id)}"]`);
+      const el = [...root.querySelectorAll("[data-act]")].find((b) => b.dataset.act === a.id);
       if (el) el.disabled = !(ready && a.ready && !(a.needs_people && !this._picked?.size));
     });
     const del = root.querySelector('[data-act="_delete"]');
