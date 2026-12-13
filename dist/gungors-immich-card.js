@@ -9,7 +9,7 @@
 // the URL's `?rule=<id>`.
 // YAML: `type: custom:gungors-immich-card`, `page: rules | rule`, `rule_path: /<dashboard>/<rule view>`
 // (rules page: where a tile goes; the rule id is appended as `?rule=`).
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -41,6 +41,7 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .stage img,.stage video{width:100%;height:100%;object-fit:contain}
 .msg{color:var(--secondary-text-color);padding:24px;text-align:center}
 .stage .msg{color:#bbb}
+.stage .owner{position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:2px 8px;border-radius:10px}
 .nav{display:flex;align-items:center;gap:8px;margin:8px 0}
 .nav .mid{flex:1;text-align:center;font-size:.875rem;color:var(--secondary-text-color);min-width:0}
 .nav .mid a{color:var(--primary-color);text-decoration:none}
@@ -277,6 +278,7 @@ class GungorsImmichCard extends HTMLElement {
     const rule = this._ruleObj;
     const lists = rule?.lists || [];
     const n = this._items.length;
+    const who = this._info?.source || (this._info?.owner_name ? this._info.owner_name.charAt(0).toUpperCase() + this._info.owner_name.slice(1) : "");
     const date = this._info?.date ? new Date(this._info.date).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" }) : "";
     const opts = lists.map((l) => `<option value="${esc(l.id)}" ${l.id === this._list ? "selected" : ""}>${esc(l.name)}</option>`).join("");
     const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && a.ready && !(a.needs_people && !this._picked?.size) ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
@@ -288,7 +290,7 @@ class GungorsImmichCard extends HTMLElement {
       ${rule ? `<div class="titlerow"><div class="title">${esc(rule.title)}</div>${rule.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>` : ""}
       ${lists.length > 1 ? `<div class="pick"><select data-list>${opts}</select></div>` : ""}
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
-      <div class="stage">${this._stageHtml()}</div>
+      <div class="stage">${who && this._src ? `<span class="owner">${esc(who)}</span>` : ""}${this._stageHtml()}</div>
       ${this._stripOn() && this._strip?.length ? `<div class="strip">${this._strip.map((f, i) => `<button data-frame="${i}" aria-label="${Math.round(f.t)} sn"><img src="${esc(f.src)}" alt=""></button>`).join("")}</div>` : ""}
       <div class="nav">
         <button class="icon-btn" data-nav="-1" aria-label="Önceki" ${this._idx > 0 ? "" : "disabled"}><ha-icon icon="mdi:chevron-left"></ha-icon></button>
