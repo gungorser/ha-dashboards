@@ -19,6 +19,10 @@
  * have arrived (the card sends {gf: "fed"} after its first full feed); the dock appears when the page
  * reports {gf: "shown"}. No tap highlight anywhere in the card (mobile would flash it on every tap).
  *
+ * Programs (1.50.0): per floor `programs: [{entity: switch.gungor_customizations_<name>, name, icon}]` (up to 4) are the buttons along
+ * the dock's slanted edge (the sun / camera / vacuum mode buttons are gone; the screen always shows the floor's cameras). A tap toggles
+ * the switch (on = the program runs, off = ends this run); the button is lit while the switch is on.
+ *
  * Dock: bottom left, three straight edges: a horizontal top with the floor cell (opens the floors upwards as boxes, the
  * roof floor kat3 as a triangle on top), a slanted
  * edge along the render's axis with the buttons sun, cameras and vacuum, and a vertical right edge with the
@@ -192,7 +196,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.49.1";
+const CARD_VERSION = "1.50.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -218,7 +222,7 @@ const CUT_TITLE = { none: "walls: no cut", front: "walls: front cut", all: "wall
 const COLOUR_KEYS = { ColorF0Red: "red", ColorF1Green: "green", ColorF2Yellow: "yellow", ColorF3Blue: "blue" };
 const COLOUR_CODES = { 403: "red", 404: "green", 405: "yellow", 406: "blue", 183: "red", 184: "green", 185: "yellow", 186: "blue" };
 // the remote's walk through the dock (up = next): the screen, then round the edges from the bottom right
-const DOCK_KEYS = ["screen", "cut", "sun", "camera", "vacuum", "floor"];
+const DOCK_KEYS = ["screen", "cut", "floor"];     // the floor's program buttons come between cut and floor (_dockKeys)
 const CUT_LABEL = { none: "duvar", front: "ön kesik", all: "hepsi" };
 const CUT_KEY = "gungors-floor-card.cut";
 const savedCut = () => { try { return localStorage.getItem(CUT_KEY); } catch (e) { return null; } };
@@ -501,7 +505,11 @@ class GungorsFloorCard extends HTMLElement {
           && !(typeof f.vacuum_opacity === "string" && /^\w+\.\w+$/.test(f.vacuum_opacity)))
         err(`${f.floor}.vacuum_opacity: a number 0-1 or an entity (e.g. an input_number 0-100 %)`);
       if (f.focus != null && typeof f.focus !== "string") err(`${f.floor}.focus: a page entity (e.g. salon_light)`);
-      return { floor: String(f.floor), focus: f.focus || null, map, fixed, local, rooms, show, vacuum: f.vacuum_map || null,
+      const programs = f.programs == null ? [] : f.programs;
+      if (!Array.isArray(programs) || programs.length > 4 || programs.some((q) => !q || typeof q !== "object"
+          || typeof q.entity !== "string" || !q.entity.startsWith("switch.")))
+        err(`${f.floor}.programs: a list of up to 4 {entity: switch.x, name, icon}`);
+      return { floor: String(f.floor), focus: f.focus || null, programs, map, fixed, local, rooms, show, vacuum: f.vacuum_map || null,
                vacuumOpacity: f.vacuum_opacity != null ? f.vacuum_opacity : null };
     });
     const colors = config.colors == null ? {} : config.colors;
@@ -529,6 +537,7 @@ class GungorsFloorCard extends HTMLElement {
     const f = this._floors[this._fi];
     this._floor = f.floor;
     this._focus = f.focus;
+    this._programs = f.programs;
     this._map = f.map;
     this._fixed = f.fixed;
     this._local = f.local;
@@ -582,6 +591,7 @@ class GungorsFloorCard extends HTMLElement {
     if (!this._root) this._build();
     this._feed();
     this._renderList(false);
+    this._progState();
     if (this._pop && this._pop.update) this._pop.update();
     if (this._pop && this._pop.card) this._pop.card.hass = hass;
     this._sideRender();
@@ -1084,8 +1094,14 @@ class GungorsFloorCard extends HTMLElement {
     // see DOCK: the floor button on the top edge, the cut button on the right edge, the modes along the slanted
     // edge (sun lowest), each 46 px inside its edge; floor and cut open their choices (up / right) when pressed
     const R = this._config.dock_radius, d = this._dock, H = this._page.H, g = this._dockGeo();
-    if (!DOCK_MODES.some((m) => m.id === this._mode && m.icon)) this._mode = "camera";
-    const btns = DOCK_MODES.map((m) => {
+    this._mode = "camera";                      // the screen shows the floor's cameras; the mode buttons are gone (1.50.0)
+    const progs = (this._programs || []).map((q, i) => {
+      const c = g.prog[i], on = this._hass && this._hass.states[q.entity] && this._hass.states[q.entity].state === "on";
+      const nm = q.name || q.entity;
+      return `<button class="btn prog${on ? " active" : ""}" data-mode="prog${i}" title="${nm}"
+                style="left:${c[0] - 35}px;top:${c[1] - 35}px"><ha-icon icon="${q.icon || "mdi:play-circle"}"></ha-icon></button>`;
+    }).join("");
+    const btns = progs + DOCK_MODES.filter((m) => m.id === "floor" || m.id === "cut").map((m) => {
       const c = g.at[m.id];
       const isFloor = m.id === "floor", isCut = m.id === "cut";
       const single = isFloor ? this._floors.length < 2 : isCut ? this._page.cuts.length < 2
@@ -1131,6 +1147,11 @@ class GungorsFloorCard extends HTMLElement {
     d.querySelectorAll(".fam .fc.act").forEach((c) => c.addEventListener("click", () => this._famTap(c)));
     d.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
       const fm = b.dataset.mode;
+      if (fm.startsWith("prog")) {                                            // a program: its switch on = start, off = end this run
+        const q = this._programs[+fm.slice(4)];
+        if (q && this._hass) this._hass.callService("switch", "toggle", { entity_id: q.entity });
+        return;
+      }
       if (fm === "floor" || fm === "cut") {                                   // open / close its choices
         if (b.classList.contains("single")) return;   // one floor / one cut: nothing to choose
         this._fly = this._fly === fm ? null : fm;
@@ -1175,13 +1196,23 @@ class GungorsFloorCard extends HTMLElement {
     this._keyApply();
   }
 
+  // the program buttons light up while their switch is on
+  _progState() {
+    if (!this._dock || !this._hass) return;
+    (this._programs || []).forEach((q, i) => {
+      const b = this._dock.querySelector(`[data-mode="prog${i}"]`), st = this._hass.states[q.entity];
+      if (b) b.classList.toggle("active", !!st && st.state === "on");
+    });
+  }
+
   // the dock's outline (dock px, top left origin) and its buttons' centres
   _dockGeo() {
     const R = this._config.dock_radius, dy = R - DOCK.side, dx = dy / DOCK.slope, W = Math.round(DOCK.top + dx);
     const L = Math.hypot(dx, dy), u = [dx / L, dy / L], n = [-u[1], u[0]], at = {};
-    ["vacuum", "camera", "sun"].forEach((id, k) => {   // evenly along the slanted edge, centred on it
-      const t = L / 2 - 10 + (k - 1) * DOCK.gap;                // a group in the middle of the edge, clear of the cells
-      at[id] = [DOCK.top + u[0] * t + n[0] * 46, u[1] * t + n[1] * 46];
+    const np = (this._programs || []).length;
+    const prog = (this._programs || []).map((q, k) => {   // the floor's programs: evenly along the slanted edge, centred on it
+      const t = L / 2 - 10 + (k - (np - 1) / 2) * DOCK.gap;     // a group in the middle of the edge, clear of the cells
+      return [DOCK.top + u[0] * t + n[0] * 46, u[1] * t + n[1] * 46];
     });
     // the corner cells: bands along the top and the right edge (DOCK.cellH / cellW deep), cut off from the slanted
     // edge by mitres (the lines halving the corners' angles), like the corners of a frame; pts: in the cell's box
@@ -1206,7 +1237,7 @@ class GungorsFloorCard extends HTMLElement {
     }
     const screen = { x: sx, y: sy, w: sw, h: sh, clip: sp.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(","),
       edge: sp.slice(0, 4).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ") };   // no left / bottom line
-    return { W, at, cell, screen, rows, poly: [[0, 0], [DOCK.top, 0], [W, dy], [W, R], [0, R]] };
+    return { W, at, prog, cell, screen, rows, poly: [[0, 0], [DOCK.top, 0], [W, dy], [W, R], [0, R]] };
   }
 
   // the choices of the open floor / cut button: floors upwards from the floor button, cuts rightwards from the cut button
@@ -1312,7 +1343,7 @@ class GungorsFloorCard extends HTMLElement {
       if (i + step >= 0 && i + step < cells.length) this._kf = cells[i + step];
       else if (step < 0) { this._keyHome(nav); if (!nav.length) this._kz = null; }   // before the first: the house
     } else if (this._kz === "dock") {
-      const items = DOCK_KEYS, i = Math.max(0, items.indexOf(this._kd));
+      const items = this._dockKeys(), i = Math.max(0, items.indexOf(this._kd));
       if (dir[1]) this._kd = items[Math.min(items.length - 1, Math.max(0, i - dir[1]))];   // up: round the edges, up
       else if (dir[0] > 0 && nav.length) {                                                // right: back to the house
         this._kz = "house";
@@ -1432,7 +1463,11 @@ class GungorsFloorCard extends HTMLElement {
 
   // where the dock pick starts: its button picked last, else the floor button
   _keyDockStart() {
-    return DOCK_KEYS.includes(this._kd) ? this._kd : "floor";
+    return this._dockKeys().includes(this._kd) ? this._kd : "floor";
+  }
+  // the remote's walk through the dock: the screen, the cut cell, the program buttons (lowest first), the floor cell
+  _dockKeys() {
+    return ["screen", "cut", ...(this._programs || []).map((q, i) => "prog" + i).reverse(), "floor"];
   }
 
   // the family portraits shown (indices of famGeo's cells), none while the panel is hidden (sun mode)
@@ -1782,7 +1817,7 @@ class GungorsFloorCard extends HTMLElement {
     const sig = title + JSON.stringify(rows.map((r) => [r.label, r.value, r.on]));
     if (!force && sig === this._listSig) return;
     this._listSig = sig;
-    d.querySelectorAll(".btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+    this._progState();
     d.querySelector(".screen").classList.toggle("act", !!room);
     d.querySelector(".screen").title = room ? room.e.entity : "";
     // hovered, the screen glows in the room's border colour, together with the room and its link on the page
