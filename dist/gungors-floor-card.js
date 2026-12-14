@@ -19,6 +19,7 @@
  * have arrived (the card sends {gf: "fed"} after its first full feed); the dock appears when the page
  * reports {gf: "shown"}. No tap highlight anywhere in the card (mobile would flash it on every tap).
  *
+ * A page `light` entity may be mapped to a `switch.` (1.52.0): on = lit (white, full), off = dark; a tap toggles it (e.g. Sercan's desk plug).
  * Programs (1.50.0): per floor `programs: [{entity: switch.gungor_customizations_<name>, name, icon}]` (up to 4) are the buttons along
  * the dock's slanted edge (the sun / camera / vacuum mode buttons are gone; the screen always shows the floor's cameras). A tap toggles
  * the switch (on = the program runs, off = ends this run); the button turns yellow (white icon) while the switch is on.
@@ -200,7 +201,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.51.0";
+const CARD_VERSION = "1.52.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -738,7 +739,7 @@ class GungorsFloorCard extends HTMLElement {
         continue;
       }
       const domain = e.entity.split(".")[0];
-      if (domainOf(type) !== domain && !(type === "cover" && NUMBER_DOMAINS.includes(domain))) out.push(`${id}: a ${type} entity, ${e.entity} is a ${domain}`);
+      if (domainOf(type) !== domain && !(type === "cover" && NUMBER_DOMAINS.includes(domain)) && !(type === "light" && domain === "switch")) out.push(`${id}: a ${type} entity, ${e.entity} is a ${domain}`);
       else if (!hass.states[e.entity]) out.push(`${id}: ${e.entity} is not in Home Assistant (set it to none)`);
       if (e.humidity != null && (type !== "climate" || typeof e.humidity !== "string" || !hass.states[e.humidity]))
         out.push(`${id}: humidity is a sensor in Home Assistant, for a climate only (${e.humidity})`);
@@ -1581,7 +1582,8 @@ class GungorsFloorCard extends HTMLElement {
     const pct = (v) => "%" + Math.round(v);
     const info = { kind: "cihaz", icon: "mdi:information-outline", color: OTHER_COLOR, on: !na, word: na ? "ulaşılamıyor" : st ? st.state : "", value: "", bar: null };
     if (type === "light") {
-      const dims = !Array.isArray(a.supported_color_modes) || a.supported_color_modes.some((m) => m !== "onoff");
+      const sw = e.entity.startsWith("switch.");     // a switch on a light page entity (a desk: a plug): on / off, no dimming
+      const dims = !sw && (!Array.isArray(a.supported_color_modes) || a.supported_color_modes.some((m) => m !== "onoff"));
       const own = st.state === "on" ? (a.brightness == null ? 100 : Math.round(a.brightness / 2.55)) : 0;
       if (pend != null && (pend === 0 ? st.state === "off" : st.state === "on" && Math.abs(own - pend) <= 1)) this._sidePending = null;
       const v = na ? 0 : pend != null ? pend : own, rgb = Array.isArray(a.rgb_color) ? a.rgb_color : null;
@@ -1589,7 +1591,7 @@ class GungorsFloorCard extends HTMLElement {
         value: v > 0 && dims ? pct(v) : "—", bar: dims ? v : null, adj: "parlaklık", okWord: "aç/kapa", ctl: !na,
         step: dims ? (d) => { const n = Math.max(0, Math.min(100, Math.round((v + d * 10) / 10) * 10)); if (n === v) return;
           this._sidePending = { v: n, t: Date.now() }; n ? call("light", "turn_on", { brightness_pct: n }) : call("light", "turn_off"); } : null,
-        ok: () => { this._sidePending = null; call("light", st.state === "on" ? "turn_off" : "turn_on"); } };
+        ok: () => { this._sidePending = null; call(sw ? "switch" : "light", st.state === "on" ? "turn_off" : "turn_on"); } };
     }
     if (type === "cover") {
       const local = !st, num = !local && isNumberEntity(e.entity);
