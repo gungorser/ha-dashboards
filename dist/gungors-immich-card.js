@@ -13,7 +13,7 @@
 // once, arrow keys / buttons walk the photos, Save commits the photos looked at (gungors adds the
 // `committed` tag, which takes them off the list for good), Cancel forgets the session position.
 // The place where the session stopped is shown again on the next visit.
-const VERSION = "1.11.0";
+const VERSION = "1.11.1";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -71,7 +71,8 @@ select{flex:1;min-width:0;padding:8px 10px;border-radius:6px;border:1px solid va
 .titlerow .title{margin:0}
 .trash{background:none;border:0;color:var(--error-color);cursor:pointer;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
 .trash:disabled{opacity:.4;cursor:default}
-.people{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.people{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}
+.people .trash{margin-left:auto}
 .savebar{display:flex;gap:8px;margin-top:8px}
 .savebar .btn{flex:1 1 0}
 .note{font-size:.85rem;color:var(--secondary-text-color);margin:4px 0}
@@ -389,6 +390,7 @@ class GungorsImmichCard extends HTMLElement {
     const date = this._info?.date ? new Date(this._info.date).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" }) : "";
     const opts = lists.map((l) => `<option value="${esc(l.id)}" ${l.id === this._list ? "selected" : ""}>${esc(l.name)}</option>`).join("");
     const actions = (rule?.buttons || []).map((a) => `<button class="btn ${esc(a.style)}" data-act="${esc(a.id)}" ${this._src && !this._busy && !this._switching && a.ready && !(a.needs_people && !this._picked?.size) ? "" : "disabled"}><ha-icon icon="${esc(a.icon)}"></ha-icon>${esc(a.text)}</button>`).join("");
+    const trash = rule?.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy && !this._switching ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : "";
     const people = (rule?.people || []).map((p) => `<button class="chip ${this._picked?.has(p) ? "on" : ""}" data-person="${esc(p)}">${esc(p)}</button>`).join("");
     const pending = this._counts[this._rule];
     const total = this._totals?.[this._rule];
@@ -405,9 +407,9 @@ class GungorsImmichCard extends HTMLElement {
         <button class="icon-btn" data-nav="1" aria-label="Sonraki" ${this._idx < n - 1 ? "" : "disabled"}><ha-icon icon="mdi:chevron-right"></ha-icon></button>
       </div>
       ${rule?.explanation ? `<div class="expl">${esc(rule.explanation)}</div>` : ""}
-      ${people ? `<div class="people">${people}</div>` : ""}
+      ${people ? `<div class="people">${people}${trash}</div>` : ""}
       ${this._notice ? `<div class="note">${esc(this._notice)}</div>` : ""}
-      <div class="actions">${actions}${rule?.delete ? `<button class="trash" data-act="_delete" aria-label="Sil" ${this._src && !this._busy && !this._switching ? "" : "disabled"}><ha-icon icon="mdi:delete"></ha-icon></button>` : ""}</div>
+      ${actions || !people ? `<div class="actions">${actions}${people ? "" : trash}</div>` : ""}
       ${rule?.commit ? `<div class="savebar"><button class="btn" data-cancel ${this._busy ? "disabled" : ""}><ha-icon icon="mdi:close"></ha-icon>İptal</button><button class="btn primary" data-save ${this._busy ? "disabled" : ""}><ha-icon icon="mdi:content-save"></ha-icon>Kaydet</button></div>` : ""}
     </ha-card>`;
     const root = this.shadowRoot;
