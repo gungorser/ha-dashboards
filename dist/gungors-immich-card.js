@@ -13,7 +13,7 @@
 // once, arrow keys / buttons walk the photos, Save commits the photos looked at (gungors adds the
 // `committed` tag, which takes them off the list for good), Cancel forgets the session position.
 // The place where the session stopped is shown again on the next visit.
-const VERSION = "1.10.0";
+const VERSION = "1.11.0";
 // Video (and so the controls: play, seek, volume, speed, fullscreen) is Plyr (MIT, vendored in plyr/, loaded on the first video);
 // the sprite is referenced by URL because an inline sprite is not visible inside a shadow root.
 const PLYR = new URL("./plyr/", import.meta.url);
@@ -124,10 +124,9 @@ class GungorsImmichCard extends HTMLElement {
     try {
       this._rules = (await this._hass.callWS({ type: "gungors/immich_rules" })).rules;
       this._error = null;
-      this._loadCounts(this._page === "rule" ? new URLSearchParams(location.search).get("rule") : null);
-      if (this._page === "rule") {
+      if (this._page === "rule") {   // the menu shows no counts: only the opened page counts its photos
         const id = new URLSearchParams(location.search).get("rule");
-        if (this._rules.some((r) => r.id === id)) await this._selectRule(id);
+        if (this._rules.some((r) => r.id === id)) { await this._selectRule(id); this._loadCounts(id); }
         else this._error = "Kural bulunamadı: " + (id || "?");
       }
     } catch (e) {
@@ -153,6 +152,9 @@ class GungorsImmichCard extends HTMLElement {
 
   async _selectRule(id) {
     this._rule = id;
+    // the page opens with "Yükleniyor…" while gungors makes the face queue again (at most ~10 s)
+    this._loading = true; this._items = []; this._render();
+    try { await this._hass.callWS({ type: "gungors/immich_refresh" }); } catch (e) { /* the queue it has */ }
         const lists = this._ruleObj?.lists || [];
     this._list = lists[0]?.id ?? null;
     await this._loadItems();
@@ -369,7 +371,7 @@ class GungorsImmichCard extends HTMLElement {
   _renderRules() {
     const tiles = (this._rules || []).map((r) => `<button class="tile" data-open="${esc(r.id)}">
       <span class="ico"><ha-icon icon="${esc(r.icon)}"></ha-icon></span>
-      <span class="tx"><span class="nm">${esc(r.name)}${this._computing?.[r.id] ? " (hesaplanıyor…)" : this._counts[r.id] != null ? ` (${this._counts[r.id]})` : ""}</span>${r.description ? `<span class="ds">${esc(r.description)}</span>` : ""}</span></button>`).join("");
+      <span class="tx"><span class="nm">${esc(r.name)}</span>${r.description ? `<span class="ds">${esc(r.description)}</span>` : ""}</span></button>`).join("");
     this.shadowRoot.innerHTML = `<style>${CSS}</style><ha-card>
       ${this._error ? `<div class="err">${esc(this._error)}</div>` : ""}
       <div class="tiles">${tiles || `<div class="msg">${this._rules ? "Kural yok." : "Yükleniyor…"}</div>`}</div></ha-card>`;
