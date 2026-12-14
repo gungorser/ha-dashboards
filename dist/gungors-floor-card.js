@@ -23,6 +23,10 @@
  * the dock's slanted edge (the sun / camera / vacuum mode buttons are gone; the screen always shows the floor's cameras). A tap toggles
  * the switch (on = the program runs, off = ends this run); the button turns yellow (white icon) while the switch is on.
  *
+ * Inbox (1.51.0): `inbox: [{entity, label, icon, not_state | on_state, tap_action}]` (card level): messages in the dock's free corner, drawn like
+ * text messages (icon + a word). An item shows while its entity's state is in `on_state`, or not in `not_state` (the
+ * defaults of a missing entity: hidden); a tap runs its tap_action (e.g. a popup with the detail). Up to 3 show, the rest as "+N".
+ *
  * Dock: bottom left, three straight edges: a horizontal top with the floor cell (opens the floors upwards as boxes, the
  * roof floor kat3 as a triangle on top), a slanted
  * edge along the render's axis with the buttons sun, cameras and vacuum, and a vertical right edge with the
@@ -196,7 +200,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.50.1";
+const CARD_VERSION = "1.51.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -391,6 +395,12 @@ const CSS = `${SIDE_CSS}
   .screen.act{cursor:pointer}
   .screen.act:hover .sedge polyline{stroke:var(--hc);filter:drop-shadow(0 0 6px var(--hc))}
   .screen.kf .sedge polyline{stroke:#fff;stroke-width:6}
+  .inbox{position:absolute;left:14px;bottom:12px;width:250px;display:flex;flex-direction:column-reverse;align-items:flex-start;pointer-events:auto}
+  .inbox .msg{display:flex;align-items:center;gap:8px;margin-top:5px;padding:5px 14px 5px 10px;border:0;border-radius:16px 16px 16px 4px;cursor:pointer;
+              background:#e9f3ff;color:#0a2c63;font:600 15px "Segoe UI",Roboto,Arial,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.45);outline:none}
+  .inbox .msg ha-icon{--mdc-icon-size:20px;color:#1a67d1}
+  .inbox .msg:active{background:#cfe5ff}
+  .inbox .more{margin:4px 0 0 10px;font-size:13px;color:#9cc8ff}
   .screen .list{position:absolute;left:18px;right:8px;top:${SCREEN.list}px;bottom:14px}
   .screen .row{height:${SCREEN.row}px;font-size:17px}
   .screen .row .val{font-size:17px}
@@ -524,6 +534,11 @@ class GungorsFloorCard extends HTMLElement {
         || config.family.some((f) => typeof (f && typeof f === "object" ? f.image : f) !== "string"
           || (f && typeof f === "object" && f.tap_action != null && typeof f.tap_action !== "object"))))
       err("'family' must be a list of up to 3 images (left, middle, top): a path or {image: path, tap_action}");
+    const inbox = config.inbox == null ? [] : config.inbox;
+    if (!Array.isArray(inbox) || inbox.some((m) => !m || typeof m.entity !== "string" || !m.entity.includes(".") || typeof m.label !== "string"
+        || (m.on_state == null) === (m.not_state == null) || (m.on_state != null && !Array.isArray(m.on_state))
+        || (m.not_state != null && !Array.isArray(m.not_state))))
+      err("'inbox' must be a list of {entity, label, icon, on_state: [..] or not_state: [..], tap_action}");
     this._config = { base: "/local/gungors_floor/", dock_radius: 370, cut: "front", ...config };
     if (!this._cut) this._cut = CUTS.includes(savedCut()) ? savedCut() : this._config.cut;
     if (!this._config.base.endsWith("/")) this._config.base += "/";
@@ -593,6 +608,7 @@ class GungorsFloorCard extends HTMLElement {
     this._feed();
     this._renderList(false);
     this._progState();
+    this._renderInbox(false);
     if (this._pop && this._pop.update) this._pop.update();
     if (this._pop && this._pop.card) this._pop.card.hass = hass;
     this._sideRender();
@@ -1141,6 +1157,7 @@ class GungorsFloorCard extends HTMLElement {
       <style>${g.rows}</style>
       <div class="screen" style="${rectCss(g.screen)};-webkit-clip-path:polygon(${g.screen.clip});clip-path:polygon(${g.screen.clip})">
         <svg class="sedge" viewBox="0 0 ${g.screen.w} ${g.screen.h}"><polyline points="${g.screen.edge}"/></svg><div class="list"></div></div>
+      <div class="inbox"></div>
       <div class="hud" style="top:${R - H}px;left:0;width:${HUD.w}px;height:${HUD.h}px;-webkit-clip-path:polygon(${hudClip});clip-path:polygon(${hudClip})">
         <svg class="sedge" viewBox="0 0 ${HUD.w} ${HUD.h}"><polyline points="${hudEdge}"/></svg>
         <span class="clock"></span><span class="date"></span><span class="title"></span>${ck}</div>${this._famHtml(R)}${ck}`;
@@ -1192,9 +1209,35 @@ class GungorsFloorCard extends HTMLElement {
     this._clockTimer = setInterval(() => this._feed(), 15000);          // the clock moves on without state changes
     this._clock();
     this._renderList(true);
+    this._renderInbox(true);
     this._compass();
     this._fitDock();
     this._keyApply();
+  }
+
+  // the inbox: the messages whose entity is in the state asked for, newest (last in the YAML) at the top
+  _inboxItems() {
+    const st = (this._hass && this._hass.states) || {};
+    return (this._config.inbox || []).filter((m) => {
+      const e = st[m.entity];
+      if (!e) return false;
+      return m.on_state ? m.on_state.map(String).includes(e.state) : !m.not_state.map(String).includes(e.state);
+    });
+  }
+  _renderInbox(force) {
+    const box = this._dock && this._dock.querySelector(".inbox");
+    if (!box || !this._hass) return;
+    const all = this._inboxItems(), shown = all.slice(0, 3), more = all.length - shown.length;
+    const sig = shown.map((m) => m.entity + m.label).join("|") + more;
+    if (!force && sig === this._inboxSig) return;
+    this._inboxSig = sig;
+    const idx = (m) => this._config.inbox.indexOf(m);
+    box.innerHTML = shown.map((m) => `<button class="msg" data-m="${idx(m)}"><ha-icon icon="${m.icon || "mdi:message-text"}"></ha-icon><b>${m.label}</b></button>`).join("")
+      + (more > 0 ? `<span class="more">+${more}</span>` : "");
+    box.querySelectorAll(".msg").forEach((b) => b.addEventListener("click", () => {
+      const m = this._config.inbox[+b.dataset.m];
+      if (m && m.tap_action) this._act(m.tap_action, { entity: m.entity });
+    }));
   }
 
   // the program buttons light up while their switch is on
@@ -1696,6 +1739,7 @@ class GungorsFloorCard extends HTMLElement {
 
   // the entity the screen stands for: the camera (camera) or the vacuum (vacuum mode), else null
   _selected() {
+    if (this._mode === "camera") return null;      // 1.51.0: the dock's screen shows the inbox, no camera rows and no link line
     return this._mode === "camera" ? this._camera()
       : this._mode === "vacuum" ? this._vacuumSel() : null;
   }
@@ -1814,6 +1858,7 @@ class GungorsFloorCard extends HTMLElement {
               { icon: "mdi:weather-sunset-up", label: "sunrise", value: t(a.next_rising) },
               { icon: this._phase === "gece" ? "mdi:post-lamp" : "mdi:sun-clock", on: true, label: "picture", value: this._phase || "-" }];
     }
+    if (mode === "camera") { rows = []; room = null; title = ""; }   // 1.51.0: only the inbox is on the screen
     this._link();
     const sig = title + JSON.stringify(rows.map((r) => [r.label, r.value, r.on]));
     if (!force && sig === this._listSig) return;
