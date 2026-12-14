@@ -21,7 +21,7 @@
  *
  * Programs (1.50.0): per floor `programs: [{entity: switch.gungor_customizations_<name>, name, icon}]` (up to 4) are the buttons along
  * the dock's slanted edge (the sun / camera / vacuum mode buttons are gone; the screen always shows the floor's cameras). A tap toggles
- * the switch (on = the program runs, off = ends this run); the button is lit while the switch is on.
+ * the switch (on = the program runs, off = ends this run); the button turns yellow (white icon) while the switch is on.
  *
  * Dock: bottom left, three straight edges: a horizontal top with the floor cell (opens the floors upwards as boxes, the
  * roof floor kat3 as a triangle on top), a slanted
@@ -196,7 +196,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.50.0";
+const CARD_VERSION = "1.50.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -381,7 +381,8 @@ const CSS = `${SIDE_CSS}
        box-shadow:0 4px 10px rgba(0,0,0,.55),0 0 12px rgba(120,200,255,.55);transition:transform .15s,box-shadow .15s}
   .btn ha-icon{--mdc-icon-size:34px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
   .btn:hover{transform:scale(1.08)}
-  .btn.active{border-color:#ffd66b;box-shadow:0 4px 10px rgba(0,0,0,.55),0 0 20px rgba(255,214,107,.85)}
+  .btn.active{border-color:#ffe9a8;background:radial-gradient(circle at 35% 28%,#fff3c4 0 7%,#ffd24a 22%,#f5b800 60%,#c98f00 100%);
+              box-shadow:0 4px 10px rgba(0,0,0,.55),0 0 20px rgba(255,214,107,.85)}
   .btn.single{opacity:.5;cursor:default}
   .btn.kf{transform:scale(1.12);border-color:#fff;box-shadow:0 0 0 3px #fff,0 0 26px #fff}
   .screen{position:absolute;box-sizing:border-box;padding:0;pointer-events:auto;background:linear-gradient(#051a40,#0a2c63)}
