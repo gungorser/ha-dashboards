@@ -142,7 +142,7 @@
  *                                     #   the floor under its furniture (no-go zones trimmed)
  *       vacuum_opacity: 0.6           # optional: the map's opacity 0-1 (default: the page's, 0.6), or an
  *                                     #   entity whose state sets it live (e.g. an input_number 0-100 %)
- *       entities:                     # page entity -> Home Assistant entity (same domain as its type)
+ *       entities:                     # page entity -> Home Assistant entity (same domain as its type; a light may also be a switch)
  *         salon_light:
  *           entity: light.salon_light
  *           name: Salon               # optional: name in the dock and the remote's panel
@@ -196,9 +196,10 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.50.1";
+const CARD_VERSION = "1.51.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
+const LIGHT_DOMAINS = ["light", "switch"];          // a light page entity may be a plain switch (on = full brightness, no dimming)
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
 const NUMBER_DOMAINS = ["input_number", "number"];
 const isNumberEntity = (entity) => NUMBER_DOMAINS.includes(entity.split(".")[0]);
@@ -722,7 +723,7 @@ class GungorsFloorCard extends HTMLElement {
         continue;
       }
       const domain = e.entity.split(".")[0];
-      if (domainOf(type) !== domain && !(type === "cover" && NUMBER_DOMAINS.includes(domain))) out.push(`${id}: a ${type} entity, ${e.entity} is a ${domain}`);
+      if (domainOf(type) !== domain && !(type === "cover" && NUMBER_DOMAINS.includes(domain)) && !(type === "light" && LIGHT_DOMAINS.includes(domain))) out.push(`${id}: a ${type} entity, ${e.entity} is a ${domain}`);
       else if (!hass.states[e.entity]) out.push(`${id}: ${e.entity} is not in Home Assistant (set it to none)`);
       if (e.humidity != null && (type !== "climate" || typeof e.humidity !== "string" || !hass.states[e.humidity]))
         out.push(`${id}: humidity is a sensor in Home Assistant, for a climate only (${e.humidity})`);
@@ -1538,7 +1539,8 @@ class GungorsFloorCard extends HTMLElement {
     const pct = (v) => "%" + Math.round(v);
     const info = { kind: "cihaz", icon: "mdi:information-outline", color: OTHER_COLOR, on: !na, word: na ? "ulaşılamıyor" : st ? st.state : "", value: "", bar: null };
     if (type === "light") {
-      const dims = !Array.isArray(a.supported_color_modes) || a.supported_color_modes.some((m) => m !== "onoff");
+      const isSwitch = e.entity.startsWith("switch."), dom = isSwitch ? "switch" : "light";
+      const dims = !isSwitch && (!Array.isArray(a.supported_color_modes) || a.supported_color_modes.some((m) => m !== "onoff"));
       const own = st.state === "on" ? (a.brightness == null ? 100 : Math.round(a.brightness / 2.55)) : 0;
       if (pend != null && (pend === 0 ? st.state === "off" : st.state === "on" && Math.abs(own - pend) <= 1)) this._sidePending = null;
       const v = na ? 0 : pend != null ? pend : own, rgb = Array.isArray(a.rgb_color) ? a.rgb_color : null;
@@ -1546,7 +1548,7 @@ class GungorsFloorCard extends HTMLElement {
         value: v > 0 && dims ? pct(v) : "—", bar: dims ? v : null, adj: "parlaklık", okWord: "aç/kapa", ctl: !na,
         step: dims ? (d) => { const n = Math.max(0, Math.min(100, Math.round((v + d * 10) / 10) * 10)); if (n === v) return;
           this._sidePending = { v: n, t: Date.now() }; n ? call("light", "turn_on", { brightness_pct: n }) : call("light", "turn_off"); } : null,
-        ok: () => { this._sidePending = null; call("light", st.state === "on" ? "turn_off" : "turn_on"); } };
+        ok: () => { this._sidePending = null; call(dom, st.state === "on" ? "turn_off" : "turn_on"); } };
     }
     if (type === "cover") {
       const local = !st, num = !local && isNumberEntity(e.entity);
