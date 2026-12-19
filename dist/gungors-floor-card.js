@@ -208,7 +208,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.7";
+const CARD_VERSION = "1.53.8";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -1260,14 +1260,14 @@ class GungorsFloorCard extends HTMLElement {
     const opts = this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}${o.roof ? " roof" : ""}" data-opt="${i}" title="${o.title}"
                 style="${rectCss(o.r)}">${o.roof ? roofSvg(o.r) : ""}<ha-icon icon="${o.icon}"></ha-icon><span>${o.label}</span></button>`).join("");
     const fc = g.cell.floor, cc = g.cell.cut;
-    // FloorplanNext settings: a right trapezoid filling the screen's bottom right corner (1.53.7): its top side runs
-    // parallel to the dock's slanted edge, just below the program buttons, its right side is at the screen's edge
+    // FloorplanNext settings: a right trapezoid in the screen's bottom right corner (1.53.7, inset in the screen outline in 1.53.8): its top side runs
+    // parallel to the screen's slanted edge, a margin below it, its right side is at the screen's edge
     // (left of the cut cell), its bottom on the dock's bottom edge; the gear sits in its middle
     let gear = "";
     if (this._page && this._page.settings) {
-      const sc = g.screen, dy = R - DOCK.side, dx = dy / DOCK.slope, L = Math.hypot(dx, dy), u0 = dx / L;
-      const topY = (x) => 92 / u0 + DOCK.slope * (x - DOCK.top);       // 92 px inside the slanted edge (clear of the buttons)
-      const xr = sc.x + sc.w - 4, xl = Math.max(sc.x + 4, xr - 175), yl = Math.min(R - 60, topY(xl)), yr = Math.min(R - 40, topY(xr));
+      // inside the screen's outline by a margin: its slanted edge from (xa, y) down at DOCK.slope, its right edge at sw, its bottom at R
+      const sc = g.screen, m = 8, topY = (x) => sc.y + Math.max(0, x - sc.xa) * sc.slope + m * 1.25;
+      const xr = sc.x + sc.w - m, xl = Math.max(sc.x + m, xr - 175), yl = Math.min(R - 60, topY(xl)), yr = Math.min(R - 40, topY(xr));
       const w = Math.round(xr - xl), h = Math.round(R - yl), t = Math.round(yr - yl);
       const ix = Math.round(w / 2 - 19), iy = Math.round((t / 2 + h) / 2 - 19);
       gear = `<button class="setcell" title="Ayarlar" style="left:${Math.round(xl)}px;top:${Math.round(yl)}px;width:${w}px;height:${h}px"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs>
@@ -1413,7 +1413,7 @@ class GungorsFloorCard extends HTMLElement {
       if (rm) rows += `.list .row:nth-child(${k + 1}){margin-right:${rm}px}`;
     }
     const screen = { x: sx, y: sy, w: sw, h: sh, clip: sp.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(","),
-      edge: sp.slice(0, 4).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ") };   // no left / bottom line
+      edge: sp.slice(0, 4).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "), xa, slope: DOCK.slope };   // no left / bottom line
     return { W, at, prog, cell, screen, rows, poly: [[0, 0], [DOCK.top, 0], [W, dy], [W, R], [0, R]] };
   }
 
