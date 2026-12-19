@@ -31,6 +31,16 @@
  * the dock's slanted edge (the sun / camera / vacuum mode buttons are gone; the screen always shows the floor's cameras). A tap toggles
  * the switch (on = the program runs, off = ends this run); the button turns yellow (white icon) while the switch is on.
  *
+ * Layouts (1.54.0): one parametric UI. `ortho`: the angled dock in the picture's bottom-left corner (made for the ortho
+ * render camera). `yatay` (the picture is wider than the card, space above and below): a taskbar along the bottom edge,
+ * the floor cell and the wall-cut cell at its two ends opening UP, the buttons (programs, settings) between, the clock and
+ * the family in the corners of the top edge. `dikey` (picture narrower, space left and right): the taskbar along the left
+ * edge, the floor cell at its top and the cut cell at its bottom opening to the RIGHT, the clock top right and the family
+ * bottom right. The picture is always centred and left clear: the bar and the corner panels use the empty strips (the
+ * picture shrinks to keep them). The angled corner cell with the settings button exists only in `ortho`; the bars have a
+ * round settings button. `auto` picks by aspect ratio (ortho only when picture and card ratio match within 2%). Choose by the
+ * dashboard URL (`?layout=dikey`, wins), the settings popup ("Düzen", kept in this browser) or the card option `layout`.
+ *
  * Inbox (1.51.0): `inbox: [{entity, label, icon, not_state | on_state, tap_action}]` (card level): messages in the dock's free corner, drawn like
  * text messages (icon + a word). An item shows while its entity's state is in `on_state`, or not in `not_state` (the
  * defaults of a missing entity: hidden); a tap runs its tap_action (e.g. a popup with the detail). Up to 3 show, the rest as "+N".
@@ -119,6 +129,7 @@
  *   type: custom:gungors-floor-card
  *   base: /local/gungors_floor/       # optional
  *   sun: sun.sun                      # required
+ *   layout: auto                      # optional (1.54.0): auto | ortho | yatay | dikey (wide | tall): see "Layouts" below
  *   dock_radius: 370                  # optional: height (page px) of the control dock in the bottom-left corner
  *   family:                           # optional: portraits in a panel in the bottom-right corner (3 cells split
  *     - /local/family/sercan.svg      #   along the render's axes): left, middle, top; each image made for its
@@ -208,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.9";
+const CARD_VERSION = "1.54.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -234,6 +245,15 @@ const CUT_TITLE = { none: "walls: no cut", front: "walls: front cut", all: "wall
 const COLOUR_KEYS = { ColorF0Red: "red", ColorF1Green: "green", ColorF2Yellow: "yellow", ColorF3Blue: "blue" };
 const COLOUR_CODES = { 403: "red", 404: "green", 405: "yellow", 406: "blue", 183: "red", 184: "green", 185: "yellow", 186: "blue" };
 // the remote's walk through the dock (up = next): the screen, then round the edges from the bottom right
+// the layouts (1.54.0): `bar` = a taskbar, `edge` the body edge it spans, `open` where the floor / cut choices open,
+// `clock` / `avatar` the corners (opposite edge) of the clock and the family panel (t top, b bottom, l left, r right)
+const LAYOUTS = {
+  ortho: { bar: false },
+  yatay: { bar: true, edge: "bottom", open: "up", clock: "tl", avatar: "tr" },
+  dikey: { bar: true, edge: "left", open: "right", clock: "tr", avatar: "br" },
+};
+const LAYOUT_ALIAS = { auto: "auto", ortho: "ortho", yatay: "yatay", dikey: "dikey", wide: "yatay", horizontal: "yatay", tall: "dikey", vertical: "dikey" };
+const LAYOUT_LABEL = [["auto", "Otomatik"], ["ortho", "Ortho (açılı dock)"], ["yatay", "Yatay taskbar"], ["dikey", "Dikey taskbar"]];
 const DOCK_KEYS = ["screen", "cut", "floor"];     // the floor's program buttons come between cut and floor (_dockKeys)
 const CUT_LABEL = { none: "duvar", front: "ön kesik", all: "hepsi" };
 const CUT_KEY = "gungors-floor-card.cut";
@@ -466,6 +486,46 @@ const CSS = `${SIDE_CSS}
   .row .lbl{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row .val{font:14px "Consolas","Courier New",monospace;color:#7dff9a}
   .row input{width:74px;margin:0;accent-color:#ffd66b}
+  /* layouts yatay / dikey (1.54.0): the dock covers the card (screen px), --T = the bar's thickness */
+  .dock.bar{transform:none;font-size:13px}
+  .tb{position:absolute;display:flex;align-items:center;box-sizing:border-box;pointer-events:auto;
+      background:linear-gradient(#1d6fd6,#0b3a86);box-shadow:0 0 14px rgba(90,180,255,.5)}
+  .dock.yatay .tb{left:0;right:0;bottom:0;height:var(--T);flex-direction:row;padding:0 8px;border-top:2px solid #a8dcff}
+  .dock.dikey .tb{left:0;top:0;bottom:0;width:var(--T);flex-direction:column;padding:8px 0;border-right:2px solid #a8dcff}
+  .tb .mid{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:0}
+  .dock.dikey .tb .mid{flex-direction:column}
+  .tb .end{position:relative;flex:none}
+  .dock.bar .cell{position:relative;left:auto;top:auto;width:calc(var(--T) * 1.35);height:calc(var(--T) - 14px);border:2px solid #a8dcff;border-radius:8px;
+                  background:linear-gradient(#1d6fd6,#0b3a86);font-size:10px;padding:0}
+  .dock.dikey.bar .cell{width:calc(var(--T) - 14px);height:calc(var(--T) * 1.35)}
+  .dock.bar .cell ha-icon{--mdc-icon-size:calc(var(--T) * .42);margin-bottom:1px}
+  .dock.bar .cell.floor,.dock.bar .cell.cut{padding:0}
+  .dock.bar .cell.open,.dock.bar .cell:hover{background:linear-gradient(#3b95f0,#1d6fd6)}
+  .dock.bar .btn{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);border-width:2px;flex:none}
+  .dock.bar .btn ha-icon{--mdc-icon-size:calc(var(--T) * .44)}
+  .flys{position:absolute;display:flex;gap:6px;z-index:5}
+  .dock.yatay .flys{bottom:calc(100% + 8px);flex-direction:column-reverse}
+  .dock.yatay .flys.f{left:0}.dock.yatay .flys.c{right:0}
+  .dock.dikey .flys{left:calc(100% + 8px);flex-direction:row}
+  .dock.dikey .flys.f{top:0}.dock.dikey .flys.c{bottom:0}
+  .dock.bar .flys .cell{box-shadow:0 4px 10px rgba(0,0,0,.55)}
+  .dock.bar .flys .cell.active{border-color:#ffd66b;color:#ffd66b}
+  .dock.bar .inbox{left:10px;bottom:10px}
+  .dock.yatay .inbox{bottom:calc(var(--T) + 10px)}
+  .dock.dikey .inbox{left:calc(var(--T) + 10px)}
+  .dock.bar .hud{width:auto;height:auto;min-width:120px;padding:5px 12px 5px 12px;border:2px solid #a8dcff;border-radius:8px;-webkit-clip-path:none;clip-path:none}
+  .dock.bar .hud .clock{font-size:calc(var(--T) * .5)}
+  .dock.bar .hud .date{font-size:calc(var(--T) * .2);margin-top:1px}
+  .dock.bar .hud .title{display:none}
+  .dock.yatay .hud{left:8px;top:8px}
+  .dock.dikey .hud{right:8px;top:8px;min-width:0;padding:4px 8px}
+  .dock.dikey .hud .clock{font-size:calc(var(--T) * .4)}
+  .dock.bar .fam{display:flex;gap:6px}
+  .dock.yatay .fam{right:8px;top:8px}
+  .dock.dikey .fam{right:8px;bottom:8px}
+  .dock.bar .fam .fc{position:relative;left:auto;top:auto;width:calc(var(--T) - 10px);height:calc(var(--T) - 10px);border-radius:50%;border:2px solid #a8dcff;box-sizing:border-box}
+  .dock.bar .fam img{position:static;width:100%;height:100%;object-fit:cover;object-position:50% 20%}
+  .dock.bar .screen{display:none}
 `;
 
 const HOLD_MS = 500;
@@ -656,11 +716,35 @@ class GungorsFloorCard extends HTMLElement {
     const H = Math.max(200, Math.floor(window.innerHeight - Math.max(0, top)));
     const W = this.clientWidth || this._card.clientWidth;
     if (!W) return;
-    const w = Math.min(W, H * this._ratio);
+    const T = Math.max(52, Math.min(84, Math.round(Math.min(W, H) * 0.12)));
+    const lay = this._layoutFor(W, H);
+    // the picture is centred; a bar layout keeps a strip free on both sides of the bar's axis (the bar on one, the clock and family on the other): T px above / below, 1.7 T left / right (the clock needs the width)
+    const w = lay === "yatay" ? Math.min(W, (H - 2 * T) * this._ratio) : lay === "dikey" ? Math.min(W - 2 * Math.round(T * 1.7), H * this._ratio) : Math.min(W, H * this._ratio);
+    this._T = T; this._cw = W; this._ch = H;
     this._card.style.height = H + "px";
-    this._wrap.style.width = w + "px";
+    this._wrap.style.width = Math.max(80, w) + "px";
+    if (lay !== this._lay) { this._lay = lay; if (this._page) this._buildDock(); }
     this._fitDock();
   }
+
+  // the layout asked for: the dashboard URL (?layout=), else the settings popup's choice, else the card option; "auto" or none = auto
+  _layoutPref() {
+    let u = null;
+    try { u = new URLSearchParams(location.search).get("layout"); } catch (e) { /* no URL */ }
+    const pick = (v) => (typeof v === "string" && LAYOUT_ALIAS[v.toLowerCase()]) || null;
+    const url = pick(u);
+    if (url) return { v: url, url: true };
+    return { v: pick(this._saved().layout) || pick(this._config && this._config.layout) || "auto", url: false };
+  }
+
+  _layoutFor(W, H) {
+    const p = this._layoutPref().v;
+    if (p !== "auto") return p;
+    const r = this._ratio / (W / H);
+    return Math.abs(r - 1) < 0.02 ? "ortho" : r > 1 ? "yatay" : "dikey";
+  }
+
+  _relayout() { this._lay = ""; this._fit(); }
 
   // ------------------------------------------------------------------ page
   _build() {
@@ -676,6 +760,7 @@ class GungorsFloorCard extends HTMLElement {
     window.addEventListener("message", this._onMessage);
     this._card = this._root.querySelector("ha-card");
     this._ratio = 16 / 9;
+    this._lay = "ortho";
     this._onResize = () => this._fit();
     window.addEventListener("resize", this._onResize);
     new ResizeObserver(() => this._fit()).observe(this);
@@ -725,6 +810,7 @@ class GungorsFloorCard extends HTMLElement {
     this._post({ gf: "set-base", value: null });
     this._timeOv = null; this._sent.time = null; this._feed();
     this._post({ gf: "get-state" });
+    this._relayout();
   }
 
   _post(msg) { if (this._frame && this._frame.contentWindow) this._frame.contentWindow.postMessage(msg, "*"); }
@@ -1063,6 +1149,12 @@ class GungorsFloorCard extends HTMLElement {
             out.push(row("saat", ...range(0, 24, 0.25, hh, (h) => { this._timeOv = h; this._save((o) => { o.time = h; }); this._post({ gf: "set", id: "time", value: fmtH(h) }); }, fmtH)));
             out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._save((o) => { delete o.time; }); this._sent.time = null; this._feed(); draw(); } })));
             out.push(gain("güneş", "sun", 0, 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 3, 10, 0.1, (x) => x.toFixed(1)), gain("iç gün", "indoor", 3, 10, 0.1, (x) => x.toFixed(1)));
+            out.push(el("div", { className: "sh", textContent: "Düzen" }));
+            const pref = this._layoutPref(), sel = el("select", {}, LAYOUT_LABEL.map(([v, t]) => el("option", { value: v, textContent: t, selected: (pref.url ? pref.v : (this._saved().layout || "auto")) === v })));
+            sel.disabled = pref.url;
+            sel.onchange = () => { this._save((o) => { o.layout = sel.value; }); this._relayout(); };
+            out.push(row("arayüz düzeni", sel));
+            if (pref.url) out.push(el("div", { className: "sn", textContent: "Adres çubuğundaki ?layout= ayarı geçerli: " + pref.v }));
             out.push(el("div", { className: "sh", textContent: "Kamera" }));
             const tick = (label, key, dim) => {
               const c = el("input", { type: "checkbox", checked: !!S.view[key] });
@@ -1227,7 +1319,9 @@ class GungorsFloorCard extends HTMLElement {
   _buildDock() {
     // see DOCK: the floor button on the top edge, the cut button on the right edge, the modes along the slanted
     // edge (sun lowest), each 46 px inside its edge; floor and cut open their choices (up / right) when pressed
+    if (this._lay && this._lay !== "ortho") { this._buildBar(); return; }
     const R = this._config.dock_radius, d = this._dock, H = this._page.H, g = this._dockGeo();
+    d.classList.remove("bar", "yatay", "dikey"); d.style.left = "";
     this._mode = "camera";                      // the screen shows the floor's cameras; the mode buttons are gone (1.50.0)
     const progs = this._progList().map((q, i) => {
       const c = g.prog[i], on = this._hass && this._hass.states[q.entity] && this._hass.states[q.entity].state === "on";
@@ -1292,7 +1386,13 @@ class GungorsFloorCard extends HTMLElement {
       <div class="hud" style="top:${R - H}px;left:0;width:${HUD.w}px;height:${HUD.h}px;-webkit-clip-path:polygon(${hudClip});clip-path:polygon(${hudClip})">
         <svg class="sedge" viewBox="0 0 ${HUD.w} ${HUD.h}"><polyline points="${hudEdge}"/></svg>
         <span class="clock"></span><span class="date"></span><span class="title"></span>${ck}</div>${this._famHtml(R)}${ck}`;
-    const gb = d.querySelector(".setcell");
+    this._wireDock(d);
+    this._dockDone(d);
+  }
+
+  // the clicks of the dock's buttons (both layouts)
+  _wireDock(d) {
+    const gb = d.querySelector(".setcell, .setbtn");
     if (gb) gb.addEventListener("click", () => this._openSettings());
     d.querySelectorAll(".opt").forEach((b) => b.addEventListener("click", () => this._flyPick(+b.dataset.opt)));
     d.querySelectorAll(".fam .fc.act").forEach((c) => c.addEventListener("click", () => this._famTap(c)));
@@ -1308,24 +1408,42 @@ class GungorsFloorCard extends HTMLElement {
         this._fly = this._fly === fm ? null : fm;
         this._flyI = Math.max(0, this._flyOpts().findIndex((o) => o.on));
         this._buildDock();
-        return;
       }
-      if (this._fly) { this._fly = null; this._buildDock(); }
-      if (b.dataset.mode === "camera" && this._mode === "camera") {          // cameras again: the next camera
-        const n = this._cameras().length;
-        if (n < 2) return;
-        this._cam = ((this._cam || 0) + 1) % n;
-      }
-      if (b.dataset.mode === "vacuum" && this._mode === "vacuum") {          // vacuum again: the next vacuum
-        const n = this._vacuums().length;
-        if (n < 2) return;
-        this._vac = ((this._vac || 0) + 1) % n;
-      }
-      this._mode = b.dataset.mode;
-      this._renderList(true);
-      this._compass();
-      this._feed();                                                            // the vacuum map: only in the vacuum mode
     }));
+  }
+
+  // layouts yatay / dikey: one taskbar (floor cell, buttons, cut cell), the clock and the family in the far corners
+  _buildBar() {
+    const d = this._dock, lay = this._lay;
+    d.classList.remove("yatay", "dikey"); d.classList.add("bar", lay);
+    d.style.top = ""; d.style.left = "";
+    this._mode = "camera";
+    const on = (id) => this._hass && this._hass.states[id] && this._hass.states[id].state === "on";
+    const progs = this._progList().map((q, i) => `<button class="btn prog${on(q.entity) ? " active" : ""}" data-mode="prog${i}" title="${q.name || q.entity}">
+        <ha-icon icon="${q.icon || "mdi:play-circle"}"></ha-icon></button>`).join("");
+    const gear = this._page.settings ? '<button class="btn setbtn" title="Ayarlar"><ha-icon icon="mdi:cog"></ha-icon></button>' : "";
+    const cell = (id) => {
+      const isFloor = id === "floor";
+      const single = isFloor ? this._floors.length < 2 : this._page.cuts.length < 2;
+      const icon = isFloor ? floorIcon(this._floor) : CUT_ICON[this._cut], lb = isFloor ? floorLabel(this._floor) : CUT_LABEL[this._cut];
+      const title = isFloor ? this._floor + (single ? "" : " (next floor)") : CUT_TITLE[this._cut];
+      const opts = this._fly === id ? this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}" data-opt="${i}" title="${o.title}">
+          <ha-icon icon="${o.icon}"></ha-icon><span>${o.label}</span></button>`).join("") : "";
+      return `<div class="end">${opts ? `<div class="flys ${isFloor ? "f" : "c"}">${opts}</div>` : ""}<button class="cell ${id}${single ? " single" : ""}${this._fly === id ? " open" : ""}"
+          data-mode="${id}" title="${title}"><ha-icon icon="${icon}"></ha-icon><span>${lb}</span></button></div>`;
+    };
+    const imgs = (this._config.family || []).map((f) => (f && typeof f === "object" ? f.image : f));
+    const fam = imgs.some((x) => x) ? `<div class="fam">${imgs.slice(0, 3).map((im, i) => im
+      ? `<div class="fc${this._famAct(i) ? " act" : ""}" data-fam="${i}"><img src="${im}" alt=""></div>` : "").join("")}</div>` : "";
+    d.innerHTML = `<div class="tb">${cell("floor")}<div class="mid">${progs}${gear}</div>${cell("cut")}</div>
+      <div class="hud"><span class="clock"></span><span class="date"></span><span class="title"></span></div>${fam}
+      <div class="screen"><div class="list"></div></div><div class="inbox"></div>`;
+    this._wireDock(d);
+    this._dockDone(d);
+  }
+
+  // after a dock (re)build, both layouts: the screen's hover / tap / hold, the clock, the list, the inbox
+  _dockDone(d) {
     // the screen in the camera / vacuum mode: the camera's / vacuum's tap / hold actions, hover highlights it on the page
     const scr = d.querySelector(".screen"), room = () => this._selected();
     let timer = null, held = false;
@@ -1932,7 +2050,14 @@ class GungorsFloorCard extends HTMLElement {
 
   _fitDock() {
     if (!this._page) return;
-    this._dock.style.transform = `scale(${this._wrap.clientWidth / this._page.W})`;
+    const d = this._dock;
+    if (this._lay && this._lay !== "ortho") {      // a bar layout: the dock covers the card, in screen px (the picture is centred in it)
+      d.style.setProperty("--T", (this._T || 56) + "px");
+      d.style.left = -(((this._cw || 0) - this._wrap.clientWidth) / 2) + "px";
+      d.style.top = -(((this._ch || 0) - this._wrap.clientHeight) / 2) + "px";
+      d.style.width = (this._cw || 0) + "px"; d.style.height = (this._ch || 0) + "px";
+      d.style.transform = "none";
+    } else d.style.transform = `scale(${this._wrap.clientWidth / this._page.W})`;
     this._side.style.transform = `scale(${this._wrap.clientWidth / SIDE.ref})`;
   }
 
