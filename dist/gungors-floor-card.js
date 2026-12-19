@@ -206,7 +206,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.1";
+const CARD_VERSION = "1.53.2";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -1029,13 +1029,13 @@ class GungorsFloorCard extends HTMLElement {
               out.push(row(m.name, r, v, ...b));
             }
           } else {
-            const gain = (label, role, max, step, fmt) => row(label, ...range(0, max, step, S.roleGain[role], (x) => this._post({ gf: "set-gain", role, value: x }), fmt));
+            const gain = (label, role, min, max, step, fmt) => row(label, ...range(min, max, step, Math.min(max, Math.max(min, S.roleGain[role])), (x) => this._post({ gf: "set-gain", role, value: x }), fmt));
             const hh = this._timeOv != null ? this._timeOv : (S.time != null ? S.time : new Date().getHours() + new Date().getMinutes() / 60);
             const fmtH = (h) => String(Math.floor(h)).padStart(2, "0") + ":" + String(Math.round((h % 1) * 60) % 60).padStart(2, "0");
             out.push(el("div", { className: "sh", textContent: "Işık" }));
             out.push(row("saat", ...range(0, 24, 0.25, hh, (h) => { this._timeOv = h; this._post({ gf: "set", id: "time", value: fmtH(h) }); }, fmtH)));
             out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._sent.time = null; this._feed(); draw(); } })));
-            out.push(gain("güneş", "sun", 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 4, 0.05, (x) => x.toFixed(2)), gain("iç gün", "indoor", 5, 0.1, (x) => x.toFixed(1)));
+            out.push(gain("güneş", "sun", 0, 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 3, 10, 0.1, (x) => x.toFixed(1)), gain("iç gün", "indoor", 3, 10, 0.1, (x) => x.toFixed(1)));
             out.push(el("div", { className: "sh", textContent: "Kamera" }));
             const tick = (label, key, dim) => {
               const c = el("input", { type: "checkbox", checked: !!S.view[key] });
