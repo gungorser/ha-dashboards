@@ -21,6 +21,7 @@
  *
  * Settings (1.53.0, moved in 1.53.1): with a FloorplanNext page (its "ready" carries `settings: true`) the dock's screen gets a round gear button
  * bottom right, left of the cut cell. It opens a popup of the card (above the dock) with two tabs. "Ayarlar": the hour (an override of the clock until "şimdi"),
+ * base light level ("taban ışık": a flat, shadowless light on every surface, {gf: "set-base", value 0-1 | null}),
  * sun / sky dome / interior sky multipliers ({gf: "set-gain", role, value}) and the camera options ({gf: "set-view", value: {rotate | top | diag | lock}},
  * {gf: "reset-view"}). "Mock elemanlar": the page's mock covers ({gf: "get-state"} answers {gf: "state", view, roleGain, time, mocks: [{id, name, value}]}):
  * a slider sets the entity mapped to it (input_number / number) in Home Assistant, the HA button opens its more-info.
@@ -206,7 +207,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.2";
+const CARD_VERSION = "1.53.3";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -1033,6 +1034,8 @@ class GungorsFloorCard extends HTMLElement {
             const hh = this._timeOv != null ? this._timeOv : (S.time != null ? S.time : new Date().getHours() + new Date().getMinutes() / 60);
             const fmtH = (h) => String(Math.floor(h)).padStart(2, "0") + ":" + String(Math.round((h % 1) * 60) % 60).padStart(2, "0");
             out.push(el("div", { className: "sh", textContent: "Işık" }));
+            out.push(row("taban ışık", ...range(0, 1, 0.01, S.base != null ? S.base : 0.15, (x) => this._post({ gf: "set-base", value: x }), (x) => x.toFixed(2))));
+            out.push(row("taban ışık: sahnenin değeri", el("button", { textContent: "sıfırla", onclick: () => this._post({ gf: "set-base", value: null }) })));
             out.push(row("saat", ...range(0, 24, 0.25, hh, (h) => { this._timeOv = h; this._post({ gf: "set", id: "time", value: fmtH(h) }); }, fmtH)));
             out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._sent.time = null; this._feed(); draw(); } })));
             out.push(gain("güneş", "sun", 0, 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 3, 10, 0.1, (x) => x.toFixed(1)), gain("iç gün", "indoor", 3, 10, 0.1, (x) => x.toFixed(1)));
