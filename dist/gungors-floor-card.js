@@ -19,8 +19,8 @@
  * have arrived (the card sends {gf: "fed"} after its first full feed); the dock appears when the page
  * reports {gf: "shown"}. No tap highlight anywhere in the card (mobile would flash it on every tap).
  *
- * Settings (1.53.0): with a FloorplanNext page (its "ready" carries `settings: true`) the dock gets one more round button, a gear, after the
- * programs. It opens a popup of the card (above the dock) with two tabs. "Ayarlar": the hour (an override of the clock until "şimdi"),
+ * Settings (1.53.0, moved in 1.53.1): with a FloorplanNext page (its "ready" carries `settings: true`) the dock's screen gets a round gear button
+ * bottom right, left of the cut cell. It opens a popup of the card (above the dock) with two tabs. "Ayarlar": the hour (an override of the clock until "şimdi"),
  * sun / sky dome / interior sky multipliers ({gf: "set-gain", role, value}) and the camera options ({gf: "set-view", value: {rotate | top | diag | lock}},
  * {gf: "reset-view"}). "Mock elemanlar": the page's mock covers ({gf: "get-state"} answers {gf: "state", view, roleGain, time, mocks: [{id, name, value}]}):
  * a slider sets the entity mapped to it (input_number / number) in Home Assistant, the HA button opens its more-info.
@@ -206,7 +206,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.0";
+const CARD_VERSION = "1.53.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -403,6 +403,11 @@ const CSS = `${SIDE_CSS}
        box-shadow:0 4px 10px rgba(0,0,0,.55),0 0 12px rgba(120,200,255,.55);transition:transform .15s,box-shadow .15s}
   .btn ha-icon{--mdc-icon-size:34px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
   .btn:hover{transform:scale(1.08)}
+  .gearbtn{position:absolute;width:48px;height:48px;border-radius:50%;padding:0;cursor:pointer;outline:none;pointer-events:auto;color:#fff;
+           border:2px solid #a8dcff;background:radial-gradient(circle at 35% 28%,#5aa8ff 0 7%,#1d6fd6 40%,#0b3a86 100%);
+           display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+  .gearbtn ha-icon{--mdc-icon-size:26px}
+  .gearbtn:hover{transform:scale(1.08)}
   .btn.active{border-color:#ffe9a8;background:radial-gradient(circle at 35% 28%,#fff3c4 0 7%,#ffd24a 22%,#f5b800 60%,#c98f00 100%);
               box-shadow:0 4px 10px rgba(0,0,0,.55),0 0 20px rgba(255,214,107,.85)}
   .btn.single{opacity:.5;cursor:default}
@@ -692,9 +697,9 @@ class GungorsFloorCard extends HTMLElement {
       "&cut=" + encodeURIComponent(this._cut) + "&t=" + Date.now();
   }
 
-  // the dock's program buttons; with a FloorplanNext page (its "ready" says `settings`) the last one is the settings gear
+  // the dock's program buttons
   _progList() {
-    return [...(this._programs || []), ...(this._page && this._page.settings ? [{ gear: true, name: "Ayarlar", icon: "mdi:cog" }] : [])];
+    return this._programs || [];
   }
 
   _post(msg) { if (this._frame && this._frame.contentWindow) this._frame.contentWindow.postMessage(msg, "*"); }
@@ -1227,6 +1232,8 @@ class GungorsFloorCard extends HTMLElement {
     const opts = this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}${o.roof ? " roof" : ""}" data-opt="${i}" title="${o.title}"
                 style="${rectCss(o.r)}">${o.roof ? roofSvg(o.r) : ""}<ha-icon icon="${o.icon}"></ha-icon><span>${o.label}</span></button>`).join("");
     const fc = g.cell.floor, cc = g.cell.cut;
+    // FloorplanNext settings: a round button on the dock's screen, left of the cut cell (1.53.1)
+    const gear = this._page && this._page.settings ? `<button class="gearbtn" title="Ayarlar" style="left:${cc.x - 62}px;top:${R - 62}px"><ha-icon icon="mdi:cog"></ha-icon></button>` : "";
     const P = (r, i) => `${(r.x + r.pts[i][0]).toFixed(1)},${(r.y + r.pts[i][1]).toFixed(1)}`;
     const lines = `<path class="div" d="M${P(fc, 1)}L${P(fc, 2)}L${P(fc, 3)}M${P(cc, 0)}L${P(cc, 3)}L${P(cc, 2)}"/>`;
     const pts = (k) => g.poly.map(([x, y]) => `${(x * k).toFixed(1)},${(R - (R - y) * k).toFixed(1)}`).join(" ");
@@ -1241,17 +1248,18 @@ class GungorsFloorCard extends HTMLElement {
       <style>${g.rows}</style>
       <div class="screen" style="${rectCss(g.screen)};-webkit-clip-path:polygon(${g.screen.clip});clip-path:polygon(${g.screen.clip})">
         <svg class="sedge" viewBox="0 0 ${g.screen.w} ${g.screen.h}"><polyline points="${g.screen.edge}"/></svg><div class="list"></div></div>
-      <div class="inbox"></div>
+      <div class="inbox"></div>${gear}
       <div class="hud" style="top:${R - H}px;left:0;width:${HUD.w}px;height:${HUD.h}px;-webkit-clip-path:polygon(${hudClip});clip-path:polygon(${hudClip})">
         <svg class="sedge" viewBox="0 0 ${HUD.w} ${HUD.h}"><polyline points="${hudEdge}"/></svg>
         <span class="clock"></span><span class="date"></span><span class="title"></span>${ck}</div>${this._famHtml(R)}${ck}`;
+    const gb = d.querySelector(".gearbtn");
+    if (gb) gb.addEventListener("click", () => this._openSettings());
     d.querySelectorAll(".opt").forEach((b) => b.addEventListener("click", () => this._flyPick(+b.dataset.opt)));
     d.querySelectorAll(".fam .fc.act").forEach((c) => c.addEventListener("click", () => this._famTap(c)));
     d.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
       const fm = b.dataset.mode;
       if (fm.startsWith("prog")) {                                            // a program: its switch on = start, off = end this run
         const q = this._progList()[+fm.slice(4)];
-        if (q && q.gear) { this._openSettings(); return; }
         if (q && this._hass) this._hass.callService("switch", "toggle", { entity_id: q.entity });
         return;
       }
