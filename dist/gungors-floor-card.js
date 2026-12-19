@@ -208,7 +208,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.5";
+const CARD_VERSION = "1.53.6";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -696,7 +696,7 @@ class GungorsFloorCard extends HTMLElement {
     this._dock.classList.remove("shown");     // the dock waits for the page's "shown"
     const floors = this._floors.map((f) => encodeURIComponent(f.floor)).join(",");
     this._frame.src = this._config.base + "index.html?floors=" + floors + "&floor=" + encodeURIComponent(this._floor) +
-      "&cut=" + encodeURIComponent(this._cut) + "&t=" + Date.now();
+      "&cut=" + encodeURIComponent(this._cut) + "&sky=1&t=" + Date.now();
   }
 
   // the dock's program buttons
