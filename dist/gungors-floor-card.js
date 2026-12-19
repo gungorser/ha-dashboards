@@ -23,7 +23,8 @@
  * bottom right, left of the cut cell. It opens a popup of the card (above the dock) with two tabs. "Ayarlar": the hour (an override of the clock until "şimdi"),
  * base light level ("taban ışık": a flat, shadowless light on every surface, {gf: "set-base", value 0-1 | null}),
  * sun / sky dome / interior sky multipliers ({gf: "set-gain", role, value}) and the camera options ({gf: "set-view", value: {rotate | top | diag | lock}},
- * {gf: "reset-view"}). "Mock elemanlar": the page's mock covers ({gf: "get-state"} answers {gf: "state", view, roleGain, time, mocks: [{id, name, value}]}):
+ * {gf: "reset-view"}). The values are kept in this browser (localStorage `gungors-floor-settings`: view, gain, base, time) and sent
+ * to the page on every "ready" (1.53.4); "Varsayılan" clears them. Mock covers are not kept (Home Assistant holds them). "Mock elemanlar": the page's mock covers ({gf: "get-state"} answers {gf: "state", view, roleGain, time, mocks: [{id, name, value}]}):
  * a slider sets the entity mapped to it (input_number / number) in Home Assistant, the HA button opens its more-info.
  * A page `light` entity may be mapped to a `switch.` (1.52.0): on = lit (white, full), off = dark; a tap toggles it (e.g. Sercan's desk plug).
  * Programs (1.50.0): per floor `programs: [{entity: switch.gungor_customizations_<name>, name, icon}]` (up to 4) are the buttons along
@@ -207,7 +208,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.3";
+const CARD_VERSION = "1.53.4";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -703,6 +704,29 @@ class GungorsFloorCard extends HTMLElement {
     return this._programs || [];
   }
 
+  // saved settings (this browser): {view:{rotate,top,diag,lock}, gain:{sun,sky,indoor}, base, time}
+  _saved() { try { return JSON.parse(localStorage.getItem("gungors-floor-settings")) || {}; } catch (e) { return {}; } }
+  _save(fn) { try { const o = this._saved(); fn(o); localStorage.setItem("gungors-floor-settings", JSON.stringify(o)); } catch (e) { /* storage off */ } }
+  _applySaved() {
+    const o = this._saved(), num = (x) => typeof x === "number" && isFinite(x);
+    if (o.view && typeof o.view === "object") {
+      const v = {}; for (const k of ["rotate", "top", "diag", "lock"]) if (o.view[k] === true) v[k] = true;
+      if (Object.keys(v).length) this._post({ gf: "set-view", value: v });
+    }
+    const lim = { sun: [0, 3], sky: [3, 10], indoor: [3, 10] };
+    for (const r in lim) if (o.gain && num(o.gain[r])) this._post({ gf: "set-gain", role: r, value: Math.min(lim[r][1], Math.max(lim[r][0], o.gain[r])) });
+    if (num(o.base)) this._post({ gf: "set-base", value: Math.min(1, Math.max(0, o.base)) });
+    if (num(o.time)) { this._timeOv = Math.min(24, Math.max(0, o.time)); this._post({ gf: "set", id: "time", value: String(Math.floor(this._timeOv)).padStart(2, "0") + ":" + String(Math.round((this._timeOv % 1) * 60) % 60).padStart(2, "0") }); }
+  }
+  _resetSettings() {
+    try { localStorage.removeItem("gungors-floor-settings"); } catch (e) { /* */ }
+    this._post({ gf: "reset-view" });
+    this._post({ gf: "set-gain", role: "sun", value: 1 }); this._post({ gf: "set-gain", role: "sky", value: 3 }); this._post({ gf: "set-gain", role: "indoor", value: 3 });
+    this._post({ gf: "set-base", value: null });
+    this._timeOv = null; this._sent.time = null; this._feed();
+    this._post({ gf: "get-state" });
+  }
+
   _post(msg) { if (this._frame && this._frame.contentWindow) this._frame.contentWindow.postMessage(msg, "*"); }
 
   _message(d) {
@@ -731,6 +755,7 @@ class GungorsFloorCard extends HTMLElement {
       if (this._kz === "house" && !this._navigable().includes(this._kid)) this._kz = null;   // another floor
       this._buildDock();
       this._feed();
+      if (d.settings) this._applySaved();
     } else if (d.gf === "state") {
       this._pstate = d;                       // answer to get-state: the settings popup shows it
       if (this._settingsRender) this._settingsRender();
@@ -1030,25 +1055,25 @@ class GungorsFloorCard extends HTMLElement {
               out.push(row(m.name, r, v, ...b));
             }
           } else {
-            const gain = (label, role, min, max, step, fmt) => row(label, ...range(min, max, step, Math.min(max, Math.max(min, S.roleGain[role])), (x) => this._post({ gf: "set-gain", role, value: x }), fmt));
+            const gain = (label, role, min, max, step, fmt) => row(label, ...range(min, max, step, Math.min(max, Math.max(min, S.roleGain[role])), (x) => { this._save((o) => { (o.gain = o.gain || {})[role] = x; }); this._post({ gf: "set-gain", role, value: x }); }, fmt));
             const hh = this._timeOv != null ? this._timeOv : (S.time != null ? S.time : new Date().getHours() + new Date().getMinutes() / 60);
             const fmtH = (h) => String(Math.floor(h)).padStart(2, "0") + ":" + String(Math.round((h % 1) * 60) % 60).padStart(2, "0");
             out.push(el("div", { className: "sh", textContent: "Işık" }));
-            out.push(row("taban ışık", ...range(0, 1, 0.01, S.base != null ? S.base : 0.15, (x) => this._post({ gf: "set-base", value: x }), (x) => x.toFixed(2))));
-            out.push(row("taban ışık: sahnenin değeri", el("button", { textContent: "sıfırla", onclick: () => this._post({ gf: "set-base", value: null }) })));
-            out.push(row("saat", ...range(0, 24, 0.25, hh, (h) => { this._timeOv = h; this._post({ gf: "set", id: "time", value: fmtH(h) }); }, fmtH)));
-            out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._sent.time = null; this._feed(); draw(); } })));
+            out.push(row("taban ışık", ...range(0, 1, 0.01, S.base != null ? S.base : 0.15, (x) => { this._save((o) => { o.base = x; }); this._post({ gf: "set-base", value: x }); }, (x) => x.toFixed(2))));
+            out.push(row("saat", ...range(0, 24, 0.25, hh, (h) => { this._timeOv = h; this._save((o) => { o.time = h; }); this._post({ gf: "set", id: "time", value: fmtH(h) }); }, fmtH)));
+            out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._save((o) => { delete o.time; }); this._sent.time = null; this._feed(); draw(); } })));
             out.push(gain("güneş", "sun", 0, 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 3, 10, 0.1, (x) => x.toFixed(1)), gain("iç gün", "indoor", 3, 10, 0.1, (x) => x.toFixed(1)));
             out.push(el("div", { className: "sh", textContent: "Kamera" }));
             const tick = (label, key, dim) => {
               const c = el("input", { type: "checkbox", checked: !!S.view[key] });
-              c.onchange = () => this._post({ gf: "set-view", value: { [key]: c.checked } });
+              c.onchange = () => { this._save((o) => { (o.view = o.view || {})[key] = c.checked; }); this._post({ gf: "set-view", value: { [key]: c.checked } }); };
               const r = row(label, c); if (dim) r.classList.add("dim"); return r;
             };
             out.push(tick("Ekranı parmakla döndür", "rotate"), tick("Tepeden bak (kapalıysa 45°)", "top"), tick("Çapraz bakış (floorplan3d gibi)", "diag"),
               tick("Kilit: dikeyde floorplan, yatayda 90° döndürülmüş", "lock", !S.view.top));
             out.push(el("div", { className: "sn", textContent: S.view.custom ? "Özel kamera açık." : "Kamera: render kamerası (varsayılan). Bir kamera seçeneği değişince özel kamera açılır." }));
-            if (S.view.custom) out.push(el("button", { className: "sbtn", textContent: "Kamerayı varsayılana döndür", onclick: () => this._post({ gf: "reset-view" }) }));
+            if (S.view.custom) out.push(el("button", { className: "sbtn", textContent: "Kamerayı varsayılana döndür", onclick: () => { this._save((o) => { delete o.view; }); this._post({ gf: "reset-view" }); } }));
+            out.push(el("button", { className: "sbtn", textContent: "Varsayılan (tüm ayarlar)", onclick: () => this._resetSettings() }));
           }
           body.replaceChildren(...out);
         };
