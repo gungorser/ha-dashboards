@@ -19,7 +19,7 @@
  * have arrived (the card sends {gf: "fed"} after its first full feed); the dock appears when the page
  * reports {gf: "shown"}. No tap highlight anywhere in the card (mobile would flash it on every tap).
  *
- * Settings (1.53.0, moved in 1.53.1): with a FloorplanNext page (its "ready" carries `settings: true`) the dock's screen gets a round gear button
+ * Settings (1.53.0, moved in 1.53.1, a big triangular dock cell in 1.53.5): with a FloorplanNext page (its "ready" carries `settings: true`) the dock's screen gets a gear cell in its bottom right corner
  * bottom right, left of the cut cell. It opens a popup of the card (above the dock) with two tabs. "Ayarlar": the hour (an override of the clock until "şimdi"),
  * base light level ("taban ışık": a flat, shadowless light on every surface, {gf: "set-base", value 0-1 | null}),
  * sun / sky dome / interior sky multipliers ({gf: "set-gain", role, value}) and the camera options ({gf: "set-view", value: {rotate | top | diag | lock}},
@@ -208,7 +208,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.4";
+const CARD_VERSION = "1.53.5";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -405,11 +405,11 @@ const CSS = `${SIDE_CSS}
        box-shadow:0 4px 10px rgba(0,0,0,.55),0 0 12px rgba(120,200,255,.55);transition:transform .15s,box-shadow .15s}
   .btn ha-icon{--mdc-icon-size:34px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
   .btn:hover{transform:scale(1.08)}
-  .gearbtn{position:absolute;width:48px;height:48px;border-radius:50%;padding:0;cursor:pointer;outline:none;pointer-events:auto;color:#fff;
-           border:2px solid #a8dcff;background:radial-gradient(circle at 35% 28%,#5aa8ff 0 7%,#1d6fd6 40%,#0b3a86 100%);
-           display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.5)}
-  .gearbtn ha-icon{--mdc-icon-size:26px}
-  .gearbtn:hover{transform:scale(1.08)}
+  .setcell{position:absolute;padding:0;margin:0;border:0;background:none;cursor:pointer;outline:none;pointer-events:auto;color:#fff}
+  .setcell svg{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 3px 4px rgba(0,0,0,.5))}
+  .setcell polygon{fill:url(#gf-set);stroke:#a8dcff;stroke-width:2;stroke-linejoin:round}
+  .setcell:hover polygon{filter:brightness(1.2)}
+  .setcell ha-icon{position:absolute;--mdc-icon-size:38px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
   .btn.active{border-color:#ffe9a8;background:radial-gradient(circle at 35% 28%,#fff3c4 0 7%,#ffd24a 22%,#f5b800 60%,#c98f00 100%);
               box-shadow:0 4px 10px rgba(0,0,0,.55),0 0 20px rgba(255,214,107,.85)}
   .btn.single{opacity:.5;cursor:default}
@@ -1260,8 +1260,15 @@ class GungorsFloorCard extends HTMLElement {
     const opts = this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}${o.roof ? " roof" : ""}" data-opt="${i}" title="${o.title}"
                 style="${rectCss(o.r)}">${o.roof ? roofSvg(o.r) : ""}<ha-icon icon="${o.icon}"></ha-icon><span>${o.label}</span></button>`).join("");
     const fc = g.cell.floor, cc = g.cell.cut;
-    // FloorplanNext settings: a round button on the dock's screen, left of the cut cell (1.53.1)
-    const gear = this._page && this._page.settings ? `<button class="gearbtn" title="Ayarlar" style="left:${cc.x - 62}px;top:${R - 62}px"><ha-icon icon="mdi:cog"></ha-icon></button>` : "";
+    // FloorplanNext settings: a triangular cell filling the screen's bottom right corner (its slanted side parallel to
+    // the dock's slanted edge), left of the cut cell (1.53.5); the gear sits at the triangle's centre of gravity
+    let gear = "";
+    if (this._page && this._page.settings) {
+      const sc = g.screen, h = 92, w = Math.round(h / DOCK.slope), x = sc.x + sc.w - 4 - w, y = R - h;
+      gear = `<button class="setcell" title="Ayarlar" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs>
+        <linearGradient id="gf-set" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
+        <polygon points="1,1 ${w - 1},${h - 1} 1,${h - 1}"/></svg><ha-icon icon="mdi:cog" style="left:${Math.round(w / 3 - 19)}px;top:${Math.round(h * 2 / 3 - 19)}px"></ha-icon></button>`;
+    }
     const P = (r, i) => `${(r.x + r.pts[i][0]).toFixed(1)},${(r.y + r.pts[i][1]).toFixed(1)}`;
     const lines = `<path class="div" d="M${P(fc, 1)}L${P(fc, 2)}L${P(fc, 3)}M${P(cc, 0)}L${P(cc, 3)}L${P(cc, 2)}"/>`;
     const pts = (k) => g.poly.map(([x, y]) => `${(x * k).toFixed(1)},${(R - (R - y) * k).toFixed(1)}`).join(" ");
@@ -1280,7 +1287,7 @@ class GungorsFloorCard extends HTMLElement {
       <div class="hud" style="top:${R - H}px;left:0;width:${HUD.w}px;height:${HUD.h}px;-webkit-clip-path:polygon(${hudClip});clip-path:polygon(${hudClip})">
         <svg class="sedge" viewBox="0 0 ${HUD.w} ${HUD.h}"><polyline points="${hudEdge}"/></svg>
         <span class="clock"></span><span class="date"></span><span class="title"></span>${ck}</div>${this._famHtml(R)}${ck}`;
-    const gb = d.querySelector(".gearbtn");
+    const gb = d.querySelector(".setcell");
     if (gb) gb.addEventListener("click", () => this._openSettings());
     d.querySelectorAll(".opt").forEach((b) => b.addEventListener("click", () => this._flyPick(+b.dataset.opt)));
     d.querySelectorAll(".fam .fc.act").forEach((c) => c.addEventListener("click", () => this._famTap(c)));
