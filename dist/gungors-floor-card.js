@@ -19,6 +19,11 @@
  * have arrived (the card sends {gf: "fed"} after its first full feed); the dock appears when the page
  * reports {gf: "shown"}. No tap highlight anywhere in the card (mobile would flash it on every tap).
  *
+ * Settings (1.53.0): with a FloorplanNext page (its "ready" carries `settings: true`) the dock gets one more round button, a gear, after the
+ * programs. It opens a popup of the card (above the dock) with two tabs. "Ayarlar": the hour (an override of the clock until "şimdi"),
+ * sun / sky dome / interior sky multipliers ({gf: "set-gain", role, value}) and the camera options ({gf: "set-view", value: {rotate | top | diag | lock}},
+ * {gf: "reset-view"}). "Mock elemanlar": the page's mock covers ({gf: "get-state"} answers {gf: "state", view, roleGain, time, mocks: [{id, name, value}]}):
+ * a slider sets the entity mapped to it (input_number / number) in Home Assistant, the HA button opens its more-info.
  * A page `light` entity may be mapped to a `switch.` (1.52.0): on = lit (white, full), off = dark; a tap toggles it (e.g. Sercan's desk plug).
  * Programs (1.50.0): per floor `programs: [{entity: switch.gungor_customizations_<name>, name, icon}]` (up to 4) are the buttons along
  * the dock's slanted edge (the sun / camera / vacuum mode buttons are gone; the screen always shows the floor's cameras). A tap toggles
@@ -201,7 +206,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.52.0";
+const CARD_VERSION = "1.53.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -256,6 +261,18 @@ const POP_CSS = `
   .ask button{min-width:110px;margin:0 8px;padding:10px 18px;border:2px solid transparent;border-radius:22px;cursor:pointer;
               font:500 16px Roboto,"Segoe UI",Arial,sans-serif;background:rgba(127,127,127,.25);color:inherit;outline:none}
   .ask button.yes{background:var(--primary-color,#03a9f4);color:#fff}
+  .tabs{display:flex;border-bottom:1px solid rgba(127,127,127,.3);margin:0 -8px 6px}
+  .tabs button{flex:1;min-height:44px;border:0;background:none;color:inherit;opacity:.7;font:500 15px Roboto,"Segoe UI",Arial,sans-serif;cursor:pointer}
+  .tabs button.on{opacity:1;box-shadow:inset 0 -2px var(--primary-color,#03a9f4)}
+  .sr{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 6px;font:15px Roboto,"Segoe UI",Arial,sans-serif}
+  .sr label{flex:1}
+  .sr input[type=range]{flex:1.4;height:34px;margin:0}
+  .sr input[type=checkbox]{width:22px;height:22px}
+  .sr .v{min-width:44px;text-align:right;opacity:.7}
+  .sr button,.sbtn{min-height:36px;padding:0 12px;border:1px solid rgba(127,127,127,.5);border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer}
+  .sh{margin:10px 6px 2px;font:500 12px Roboto,"Segoe UI",Arial,sans-serif;letter-spacing:.05em;text-transform:uppercase;opacity:.6}
+  .sn{margin:4px 6px;font-size:12px;opacity:.6}
+  .dim{opacity:.4;pointer-events:none}
   .ask button.kf{border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.6)}
 `;
 
@@ -675,6 +692,11 @@ class GungorsFloorCard extends HTMLElement {
       "&cut=" + encodeURIComponent(this._cut) + "&t=" + Date.now();
   }
 
+  // the dock's program buttons; with a FloorplanNext page (its "ready" says `settings`) the last one is the settings gear
+  _progList() {
+    return [...(this._programs || []), ...(this._page && this._page.settings ? [{ gear: true, name: "Ayarlar", icon: "mdi:cog" }] : [])];
+  }
+
   _post(msg) { if (this._frame && this._frame.contentWindow) this._frame.contentWindow.postMessage(msg, "*"); }
 
   _message(d) {
@@ -686,7 +708,7 @@ class GungorsFloorCard extends HTMLElement {
         this._post({ gf: "floor", floor: this._floor });
         return;
       }
-      this._page = { W: d.W, H: d.H, entities: new Map(d.entities.map((e) => [e.id, e.type])),
+      this._page = { W: d.W, H: d.H, settings: !!d.settings, entities: new Map(d.entities.map((e) => [e.id, e.type])),
                      cuts: Array.isArray(d.cuts) ? d.cuts : ["none"],
                      centres: new Map(d.entities.filter((e) => Array.isArray(e.box) && e.box[2] > e.box[0]).map((e) => {
                        const b = e.box, [sx, sy] = e.shift || [0, 0];
@@ -703,6 +725,9 @@ class GungorsFloorCard extends HTMLElement {
       if (this._kz === "house" && !this._navigable().includes(this._kid)) this._kz = null;   // another floor
       this._buildDock();
       this._feed();
+    } else if (d.gf === "state") {
+      this._pstate = d;                       // answer to get-state: the settings popup shows it
+      if (this._settingsRender) this._settingsRender();
     } else if (d.gf === "shown") {
       this._dock.classList.add("shown");
     } else if (d.gf === "tap" || d.gf === "hold") {
@@ -775,7 +800,7 @@ class GungorsFloorCard extends HTMLElement {
       this._post(msg);
     };
     const tz = this._tz();
-    send("time", { gf: "set", id: "time", value: hhmm(new Date(), tz) });      // Home Assistant's local time
+    if (this._timeOv == null) send("time", { gf: "set", id: "time", value: hhmm(new Date(), tz) });      // Home Assistant's local time
     const sa = this._hass.states[this._config.sun].attributes;
     const rise = sa.next_rising && hhmm(sa.next_rising, tz), set = sa.next_setting && hhmm(sa.next_setting, tz);
     if (rise && set) send("sun", { gf: "set", id: "sun", value: rise + " " + set });
@@ -954,6 +979,7 @@ class GungorsFloorCard extends HTMLElement {
     window.addEventListener("keydown", pop.onKey);
     document.body.appendChild(host);
     this._pop = pop;
+    if (act.render) { act.render(root.querySelector(".body"), pop); return; }
     if (act.camera) { this._cameraBody(pop, root.querySelector(".body"), act.camera, !!act.direct); return; }
     try {
       const helpers = await window.loadCardHelpers();
@@ -964,6 +990,63 @@ class GungorsFloorCard extends HTMLElement {
     } catch (e) {
       root.querySelector(".body").textContent = "popup card failed: " + e.message;
     }
+  }
+
+  // FloorplanNext settings (the page answers get-state; changes go to the page as set-view / set-gain / set, mock covers to Home Assistant)
+  _openSettings() {
+    this._post({ gf: "get-state" });
+    let tab = "ayar";
+    this._openPopup({ title: "Ayarlar", onClose: () => { this._settingsRender = null; },
+      render: (body) => {
+        const el = (tag, props = {}, kids = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+        const row = (label, ...ctl) => el("div", { className: "sr" }, [el("label", { textContent: label }), ...ctl]);
+        const range = (min, max, step, val, fn, fmt) => {
+          const r = el("input", { type: "range", min, max, step, value: val }), v = el("span", { className: "v", textContent: fmt(Number(val)) });
+          r.oninput = () => { v.textContent = fmt(Number(r.value)); fn(Number(r.value)); };
+          return [r, v];
+        };
+        const draw = () => {
+          const S = this._pstate;
+          const tabs = el("div", { className: "tabs" }, [["ayar", "Ayarlar"], ["mock", "Mock elemanlar"]].map(([k, t]) =>
+            el("button", { textContent: t, className: tab === k ? "on" : "", onclick: () => { tab = k; draw(); } })));
+          const out = [tabs];
+          if (!S) out.push(el("div", { className: "msg", textContent: "…" }));
+          else if (tab === "mock") {
+            if (!S.mocks.length) out.push(el("div", { className: "msg", textContent: "Bu katta mock eleman yok." }));
+            for (const m of S.mocks) {
+              const e = this._map.get(m.id), ha = e && e.entity, st = ha && this._hass.states[ha];
+              const val = st && !isNaN(parseFloat(st.state)) ? parseFloat(st.state) : m.value;
+              const [r, v] = range(0, 100, 1, val, (x) => {
+                if (ha && NUMBER_DOMAINS.includes(ha.split(".")[0])) this._hass.callService(ha.split(".")[0], "set_value", { entity_id: ha, value: x });
+                else this._post({ gf: "set", id: m.id, value: x });
+              }, (x) => Math.round(x) + "%");
+              const b = ha ? [el("button", { textContent: "HA", onclick: () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: ha }, bubbles: true, composed: true })) })] : [];
+              out.push(row(m.name, r, v, ...b));
+            }
+          } else {
+            const gain = (label, role, max, step, fmt) => row(label, ...range(0, max, step, S.roleGain[role], (x) => this._post({ gf: "set-gain", role, value: x }), fmt));
+            const hh = this._timeOv != null ? this._timeOv : (S.time != null ? S.time : new Date().getHours() + new Date().getMinutes() / 60);
+            const fmtH = (h) => String(Math.floor(h)).padStart(2, "0") + ":" + String(Math.round((h % 1) * 60) % 60).padStart(2, "0");
+            out.push(el("div", { className: "sh", textContent: "Işık" }));
+            out.push(row("saat", ...range(0, 24, 0.25, hh, (h) => { this._timeOv = h; this._post({ gf: "set", id: "time", value: fmtH(h) }); }, fmtH)));
+            out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._sent.time = null; this._feed(); draw(); } })));
+            out.push(gain("güneş", "sun", 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 4, 0.05, (x) => x.toFixed(2)), gain("iç gün", "indoor", 5, 0.1, (x) => x.toFixed(1)));
+            out.push(el("div", { className: "sh", textContent: "Kamera" }));
+            const tick = (label, key, dim) => {
+              const c = el("input", { type: "checkbox", checked: !!S.view[key] });
+              c.onchange = () => this._post({ gf: "set-view", value: { [key]: c.checked } });
+              const r = row(label, c); if (dim) r.classList.add("dim"); return r;
+            };
+            out.push(tick("Ekranı parmakla döndür", "rotate"), tick("Tepeden bak (kapalıysa 45°)", "top"), tick("Çapraz bakış (floorplan3d gibi)", "diag"),
+              tick("Kilit: dikeyde floorplan, yatayda 90° döndürülmüş", "lock", !S.view.top));
+            out.push(el("div", { className: "sn", textContent: S.view.custom ? "Özel kamera açık." : "Kamera: render kamerası (varsayılan). Bir kamera seçeneği değişince özel kamera açılır." }));
+            if (S.view.custom) out.push(el("button", { className: "sbtn", textContent: "Kamerayı varsayılana döndür", onclick: () => this._post({ gf: "reset-view" }) }));
+          }
+          body.replaceChildren(...out);
+        };
+        this._settingsRender = draw;
+        draw();
+      } });
   }
 
   // a confirmation window: text, Vazgeç and Evet (focused for the remote's OK); yes() runs on Evet
@@ -1113,7 +1196,7 @@ class GungorsFloorCard extends HTMLElement {
     // edge (sun lowest), each 46 px inside its edge; floor and cut open their choices (up / right) when pressed
     const R = this._config.dock_radius, d = this._dock, H = this._page.H, g = this._dockGeo();
     this._mode = "camera";                      // the screen shows the floor's cameras; the mode buttons are gone (1.50.0)
-    const progs = (this._programs || []).map((q, i) => {
+    const progs = this._progList().map((q, i) => {
       const c = g.prog[i], on = this._hass && this._hass.states[q.entity] && this._hass.states[q.entity].state === "on";
       const nm = q.name || q.entity;
       return `<button class="btn prog${on ? " active" : ""}" data-mode="prog${i}" title="${nm}"
@@ -1167,7 +1250,8 @@ class GungorsFloorCard extends HTMLElement {
     d.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => {
       const fm = b.dataset.mode;
       if (fm.startsWith("prog")) {                                            // a program: its switch on = start, off = end this run
-        const q = this._programs[+fm.slice(4)];
+        const q = this._progList()[+fm.slice(4)];
+        if (q && q.gear) { this._openSettings(); return; }
         if (q && this._hass) this._hass.callService("switch", "toggle", { entity_id: q.entity });
         return;
       }
@@ -1244,7 +1328,7 @@ class GungorsFloorCard extends HTMLElement {
   // the program buttons light up while their switch is on
   _progState() {
     if (!this._dock || !this._hass) return;
-    (this._programs || []).forEach((q, i) => {
+    this._progList().forEach((q, i) => {
       const b = this._dock.querySelector(`[data-mode="prog${i}"]`), st = this._hass.states[q.entity];
       if (b) b.classList.toggle("active", !!st && st.state === "on");
     });
@@ -1254,8 +1338,8 @@ class GungorsFloorCard extends HTMLElement {
   _dockGeo() {
     const R = this._config.dock_radius, dy = R - DOCK.side, dx = dy / DOCK.slope, W = Math.round(DOCK.top + dx);
     const L = Math.hypot(dx, dy), u = [dx / L, dy / L], n = [-u[1], u[0]], at = {};
-    const np = (this._programs || []).length;
-    const prog = (this._programs || []).map((q, k) => {   // the floor's programs: evenly along the slanted edge, centred on it
+    const np = this._progList().length;
+    const prog = this._progList().map((q, k) => {   // the floor's programs: evenly along the slanted edge, centred on it
       const t = L / 2 - 10 + (k - (np - 1) / 2) * DOCK.gap;     // a group in the middle of the edge, clear of the cells
       return [DOCK.top + u[0] * t + n[0] * 46, u[1] * t + n[1] * 46];
     });
@@ -1512,7 +1596,7 @@ class GungorsFloorCard extends HTMLElement {
   }
   // the remote's walk through the dock: the screen, the cut cell, the program buttons (lowest first), the floor cell
   _dockKeys() {
-    return ["screen", "cut", ...(this._programs || []).map((q, i) => "prog" + i).reverse(), "floor"];
+    return ["screen", "cut", ...this._progList().map((q, i) => "prog" + i).reverse(), "floor"];
   }
 
   // the family portraits shown (indices of famGeo's cells), none while the panel is hidden (sun mode)
