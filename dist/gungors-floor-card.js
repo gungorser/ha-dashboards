@@ -19,7 +19,7 @@
  * have arrived (the card sends {gf: "fed"} after its first full feed); the dock appears when the page
  * reports {gf: "shown"}. No tap highlight anywhere in the card (mobile would flash it on every tap).
  *
- * Settings (1.53.0, moved in 1.53.1, a big triangular dock cell in 1.53.5): with a FloorplanNext page (its "ready" carries `settings: true`) the dock's screen gets a gear cell in its bottom right corner
+ * Settings (1.53.0, moved in 1.53.1, a big trapezoid dock cell in 1.53.7): with a FloorplanNext page (its "ready" carries `settings: true`) the dock's screen gets a gear cell in its bottom right corner
  * bottom right, left of the cut cell. It opens a popup of the card (above the dock) with two tabs. "Ayarlar": the hour (an override of the clock until "şimdi"),
  * base light level ("taban ışık": a flat, shadowless light on every surface, {gf: "set-base", value 0-1 | null}),
  * sun / sky dome / interior sky multipliers ({gf: "set-gain", role, value}) and the camera options ({gf: "set-view", value: {rotate | top | diag | lock}},
@@ -208,7 +208,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.53.6";
+const CARD_VERSION = "1.53.7";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -1260,14 +1260,19 @@ class GungorsFloorCard extends HTMLElement {
     const opts = this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}${o.roof ? " roof" : ""}" data-opt="${i}" title="${o.title}"
                 style="${rectCss(o.r)}">${o.roof ? roofSvg(o.r) : ""}<ha-icon icon="${o.icon}"></ha-icon><span>${o.label}</span></button>`).join("");
     const fc = g.cell.floor, cc = g.cell.cut;
-    // FloorplanNext settings: a triangular cell filling the screen's bottom right corner (its slanted side parallel to
-    // the dock's slanted edge), left of the cut cell (1.53.5); the gear sits at the triangle's centre of gravity
+    // FloorplanNext settings: a right trapezoid filling the screen's bottom right corner (1.53.7): its top side runs
+    // parallel to the dock's slanted edge, just below the program buttons, its right side is at the screen's edge
+    // (left of the cut cell), its bottom on the dock's bottom edge; the gear sits in its middle
     let gear = "";
     if (this._page && this._page.settings) {
-      const sc = g.screen, h = 92, w = Math.round(h / DOCK.slope), x = sc.x + sc.w - 4 - w, y = R - h;
-      gear = `<button class="setcell" title="Ayarlar" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs>
+      const sc = g.screen, dy = R - DOCK.side, dx = dy / DOCK.slope, L = Math.hypot(dx, dy), u0 = dx / L;
+      const topY = (x) => 92 / u0 + DOCK.slope * (x - DOCK.top);       // 92 px inside the slanted edge (clear of the buttons)
+      const xr = sc.x + sc.w - 4, xl = Math.max(sc.x + 4, xr - 175), yl = Math.min(R - 60, topY(xl)), yr = Math.min(R - 40, topY(xr));
+      const w = Math.round(xr - xl), h = Math.round(R - yl), t = Math.round(yr - yl);
+      const ix = Math.round(w / 2 - 19), iy = Math.round((t / 2 + h) / 2 - 19);
+      gear = `<button class="setcell" title="Ayarlar" style="left:${Math.round(xl)}px;top:${Math.round(yl)}px;width:${w}px;height:${h}px"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs>
         <linearGradient id="gf-set" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
-        <polygon points="1,1 ${w - 1},${h - 1} 1,${h - 1}"/></svg><ha-icon icon="mdi:cog" style="left:${Math.round(w / 3 - 19)}px;top:${Math.round(h * 2 / 3 - 19)}px"></ha-icon></button>`;
+        <polygon points="1,1 ${w - 1},${t + 1} ${w - 1},${h - 1} 1,${h - 1}"/></svg><ha-icon icon="mdi:cog" style="left:${ix}px;top:${iy}px"></ha-icon></button>`;
     }
     const P = (r, i) => `${(r.x + r.pts[i][0]).toFixed(1)},${(r.y + r.pts[i][1]).toFixed(1)}`;
     const lines = `<path class="div" d="M${P(fc, 1)}L${P(fc, 2)}L${P(fc, 3)}M${P(cc, 0)}L${P(cc, 3)}L${P(cc, 2)}"/>`;
