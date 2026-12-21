@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.56.0";
+const CARD_VERSION = "1.57.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -847,14 +847,20 @@ class GungorsFloorCard extends HTMLElement {
     }
     const lim = { sun: [0, 3], sky: [3, 10], indoor: [3, 10] };
     for (const r in lim) if (o.gain && num(o.gain[r])) this._post({ gf: "set-gain", role: r, value: Math.min(lim[r][1], Math.max(lim[r][0], o.gain[r])) });
+    this._applyCutgroup();
     if (num(o.base)) this._post({ gf: "set-base", value: Math.min(1, Math.max(0, o.base)) });
     if (num(o.time)) { this._timeOv = Math.min(24, Math.max(0, o.time)); this._post({ gf: "set", id: "time", value: String(Math.floor(this._timeOv)).padStart(2, "0") + ":" + String(Math.round((this._timeOv % 1) * 60) % 60).padStart(2, "0") }); }
+  }
+  _applyCutgroup() {
+    const c = this._saved().cutgroup || {};
+    this._post({ gf: "set-cutgroup", door: c.door || "none", wardrobe: c.wardrobe || "none" });
   }
   _resetSettings() {
     try { localStorage.removeItem("gungors-floor-settings"); } catch (e) { /* */ }
     this._post({ gf: "reset-view" });
     this._post({ gf: "set-gain", role: "sun", value: 1 }); this._post({ gf: "set-gain", role: "sky", value: 3 }); this._post({ gf: "set-gain", role: "indoor", value: 3 });
     this._post({ gf: "set-base", value: null });
+    this._post({ gf: "set-cutgroup", door: "none", wardrobe: "none" });
     this._timeOv = null; this._sent.time = null; this._feed();
     this._post({ gf: "get-state" });
     this._relayout();
@@ -1210,6 +1216,15 @@ class GungorsFloorCard extends HTMLElement {
             out.push(row("arayüz düzeni", sel));
             out.push(row("alt boşluk (telefon çubuğu)", ...range(0, 120, 4, Number(this._saved().bottom) || 0, (x) => { this._save((o) => { o.bottom = x; }); this._fit(); }, (x) => Math.round(x) + "px")));
             if (pref.url) out.push(el("div", { className: "sn", textContent: "Adres çubuğundaki ?layout= ayarı geçerli: " + pref.v }));
+            out.push(el("div", { className: "sh", textContent: "Kesik modu" }));
+            const cgSel = (label, key) => {
+              const sel = el("select", {}, [["none", "olduğu gibi"], ["cut", "kes"], ["ghost", "saydam"]].map(([v, t]) =>
+                el("option", { value: v, textContent: t, selected: ((this._saved().cutgroup || {})[key] || "none") === v })));
+              sel.onchange = () => { this._save((o) => { (o.cutgroup = o.cutgroup || {})[key] = sel.value; }); this._applyCutgroup(); };
+              return row(label, sel);
+            };
+            out.push(cgSel("kapılar", "door"), cgSel("gardıroplar", "wardrobe"));
+            out.push(el("div", { className: "sn", textContent: "Duvar kesiği (ön kesik / hepsi) açıkken geçerli." }));
             out.push(el("div", { className: "sh", textContent: "Kamera" }));
             const tick = (label, key, dim) => {
               const c = el("input", { type: "checkbox", checked: !!S.view[key] });
