@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.55.0";
+const CARD_VERSION = "1.56.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -497,9 +497,16 @@ const CSS = `${SIDE_CSS}
       background:linear-gradient(#1d6fd6,#0b3a86);box-shadow:0 0 14px rgba(90,180,255,.5)}
   .dock.yatay .tb{left:0;right:0;bottom:0;height:var(--T);flex-direction:row;padding:0 8px;border-top:2px solid #a8dcff}
   .dock.dikey .tb{left:0;top:0;bottom:0;width:var(--T);flex-direction:column;padding:8px 0;border-right:2px solid #a8dcff}
-  .tb .mid{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;min-height:0}
+  /* three cells, fixed proportions along the bar: floor 22 %, controls 56 %, cut 22 %; controls shrink to fit, nothing overlaps */
+  .tb .mid{flex:0 0 56%;display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:0;overflow:hidden}
+  .dock.bar .mid .btn{flex:0 1 calc(var(--T) - 14px);min-width:0;min-height:0}
+  .dock.yatay .mid .btn{height:auto;aspect-ratio:1;max-height:calc(var(--T) - 14px)}
+  .dock.dikey .mid .btn{width:auto;aspect-ratio:1;max-width:calc(var(--T) - 14px)}
+  .dock.bar .tb .end{flex:0 0 22%;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}
+  .dock.yatay .tb .end:first-child{justify-content:flex-start}.dock.yatay .tb .end:last-child{justify-content:flex-end}
+  .dock.dikey .tb .end:first-child{align-items:flex-start}.dock.dikey .tb .end:last-child{align-items:flex-end}
   .dock.dikey .tb .mid{flex-direction:column}
-  .tb .end{position:relative;flex:none}
+  .tb .end{position:relative}
   .dock.bar .cell{position:relative;left:auto;top:auto;width:calc(var(--T) * 1.35);height:calc(var(--T) - 14px);border:2px solid #a8dcff;border-radius:8px;
                   background:linear-gradient(#1d6fd6,#0b3a86);font-size:10px;padding:0}
   .dock.dikey.bar .cell{width:calc(var(--T) - 14px);height:calc(var(--T) * 1.35)}
@@ -515,21 +522,35 @@ const CSS = `${SIDE_CSS}
   .dock.dikey .flys.f{top:0}.dock.dikey .flys.c{bottom:0}
   .dock.bar .flys .cell{box-shadow:0 4px 10px rgba(0,0,0,.55)}
   .dock.bar .flys .cell.active{border-color:#ffd66b;color:#ffd66b}
-  .dock.bar .inbox{left:10px;bottom:10px}
-  .dock.yatay .inbox{bottom:calc(var(--T) + 10px)}
-  .dock.dikey .inbox{left:calc(var(--T) + 10px)}
-  .dock.bar .hud{width:auto;height:auto;min-width:120px;padding:5px 12px 5px 12px;border:2px solid #a8dcff;border-radius:8px;-webkit-clip-path:none;clip-path:none}
-  .dock.bar .hud .clock{font-size:calc(var(--T) * .5)}
-  .dock.bar .hud .date{font-size:calc(var(--T) * .2);margin-top:1px}
+  /* top / side bar (1.55.0): clock cell, a bridge with the expand button, family cell; the expanded panel holds the settings button and the messages */
+  .hb{position:absolute;display:flex;align-items:center;box-sizing:border-box;pointer-events:auto;background:linear-gradient(#1d6fd6,#0b3a86);box-shadow:0 0 14px rgba(90,180,255,.5)}
+  .dock.yatay .hb{left:0;right:0;top:0;height:var(--T);flex-direction:row;padding:0 8px;border-bottom:2px solid #a8dcff}
+  .dock.dikey .hb{right:0;top:0;bottom:0;width:calc(var(--T) * 1.7);flex-direction:column;padding:8px 0;border-left:2px solid #a8dcff}
+  .hb .bridge{flex:1;display:flex;align-items:center;justify-content:center;position:relative;min-width:0;min-height:0}
+  .dock.yatay .hb .bridge:before{content:"";position:absolute;left:6px;right:6px;top:50%;height:4px;margin-top:-2px;border-radius:2px;background:#a8dcff;opacity:.55}
+  .dock.dikey .hb .bridge:before{content:"";position:absolute;top:6px;bottom:6px;left:50%;width:4px;margin-left:-2px;border-radius:2px;background:#a8dcff;opacity:.55}
+  .hb .xp{position:relative;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);border:2px solid #a8dcff;border-radius:50%;background:linear-gradient(#1d6fd6,#0b3a86);color:#fff;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center}
+  .hb .xp ha-icon{--mdc-icon-size:calc(var(--T) * .5);transition:transform .15s}
+  .hb .xp.on ha-icon{transform:rotate(180deg)}
+  .dock.dikey .hb .xp ha-icon{transform:rotate(90deg)}
+  .dock.dikey .hb .xp.on ha-icon{transform:rotate(-90deg)}
+  .hb .hud,.hb .fam{position:relative;left:auto;top:auto;right:auto;bottom:auto;flex:none}
+  .dock.bar .hud{width:auto;height:auto;min-width:0;padding:3px 10px;border:2px solid #a8dcff;border-radius:8px;-webkit-clip-path:none;clip-path:none;background:linear-gradient(#1d6fd6,#0b3a86);text-align:center}
+  .dock.bar .hud .clock{font-size:calc(var(--T) * .42)}
+  .dock.bar .hud .date{font-size:calc(var(--T) * .17);margin-top:0}
   .dock.bar .hud .title{display:none}
-  .dock.yatay .hud{left:8px;top:8px}
-  .dock.dikey .hud{right:8px;top:8px;min-width:0;padding:4px 8px}
-  .dock.dikey .hud .clock{font-size:calc(var(--T) * .4)}
   .dock.bar .fam{display:flex;gap:6px}
-  .dock.yatay .fam{right:8px;top:8px}
-  .dock.dikey .fam{right:8px;bottom:8px}
-  .dock.bar .fam .fc{position:relative;left:auto;top:auto;width:calc(var(--T) - 10px);height:calc(var(--T) - 10px);border-radius:50%;border:2px solid #a8dcff;box-sizing:border-box}
+  .dock.dikey .fam{flex-direction:column}
+  .dock.bar .fam .fc{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);border-radius:50%;border:2px solid #a8dcff;box-sizing:border-box}
   .dock.bar .fam img{position:static;width:100%;height:100%;object-fit:cover;object-position:50% 20%}
+  .xpanel{position:absolute;display:none;flex-direction:column;gap:8px;padding:10px;box-sizing:border-box;pointer-events:auto;min-width:170px;
+          background:linear-gradient(#0b3a86,#051a40);border:2px solid #a8dcff;border-radius:10px;box-shadow:0 6px 16px rgba(0,0,0,.5);z-index:4}
+  .xpanel.open{display:flex}
+  .dock.yatay .xpanel{left:8px;top:calc(var(--T) + 8px)}
+  .dock.dikey .xpanel{right:calc(var(--T) * 1.7 + 8px);top:8px}
+  .xpanel .inbox{position:static;display:flex;flex-direction:column}
+  .xpanel .setbtn{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);align-self:flex-start;flex:none}
+  .xpanel .setbtn ha-icon{--mdc-icon-size:calc(var(--T) * .44)}
   .dock.bar .screen{display:none}
 `;
 
@@ -1482,9 +1503,13 @@ class GungorsFloorCard extends HTMLElement {
     const imgs = (this._config.family || []).map((f) => (f && typeof f === "object" ? f.image : f));
     const fam = imgs.some((x) => x) ? `<div class="fam">${imgs.slice(0, 3).map((im, i) => im
       ? `<div class="fc${this._famAct(i) ? " act" : ""}" data-fam="${i}"><img src="${im}" alt=""></div>` : "").join("")}</div>` : "";
-    d.innerHTML = `<div class="tb">${cell("floor")}<div class="mid">${progs}${gear}</div>${cell("cut")}</div>
-      <div class="hud"><span class="clock"></span><span class="date"></span><span class="title"></span></div>${fam}
-      <div class="screen"><div class="list"></div></div><div class="inbox"></div>`;
+    d.innerHTML = `<div class="tb">${cell("floor")}<div class="mid">${progs}</div>${cell("cut")}</div>
+      <div class="hb"><div class="hud"><span class="clock"></span><span class="date"></span><span class="title"></span></div>
+        <div class="bridge"><button class="xp" title="Menü"><ha-icon icon="mdi:chevron-down"></ha-icon></button></div>${fam}</div>
+      <div class="xpanel${this._xp ? " open" : ""}">${gear}<div class="inbox"></div></div>
+      <div class="screen"><div class="list"></div></div>`;
+    d.querySelector(".xp").addEventListener("click", () => { this._xp = !this._xp; d.querySelector(".xpanel").classList.toggle("open", this._xp); d.querySelector(".xp").classList.toggle("on", this._xp); });
+    d.querySelector(".xp").classList.toggle("on", !!this._xp);
     this._wireDock(d);
     this._dockDone(d);
   }
