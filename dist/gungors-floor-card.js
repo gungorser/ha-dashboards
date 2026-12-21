@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.57.1";
+const CARD_VERSION = "1.57.2";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -1214,7 +1214,7 @@ class GungorsFloorCard extends HTMLElement {
             out.push(el("div", { className: "sh", textContent: "Işık" }));
             out.push(row("taban ışık", ...range(0, 1, 0.01, S.base != null ? S.base : 0.15, (x) => { this._save((o) => { o.base = x; }); this._post({ gf: "set-base", value: x }); }, (x) => x.toFixed(2))));
             out.push(row("saat", ...range(0, 24, 0.25, hh, (h) => { this._timeOv = h; this._save((o) => { o.time = h; }); this._post({ gf: "set", id: "time", value: fmtH(h) }); }, fmtH)));
-            out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._save((o) => { delete o.time; }); this._sent.time = null; this._feed(); draw(); } })));
+            out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._save((o) => { delete o.time; }); this._sent.time = null; this._feed(); if (this._pstate) this._pstate.time = null; this._post({ gf: "get-state" }); draw(); } })));
             out.push(gain("güneş", "sun", 0, 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 3, 10, 0.1, (x) => x.toFixed(1)), gain("iç gün", "indoor", 3, 10, 0.1, (x) => x.toFixed(1)));
             out.push(el("div", { className: "sh", textContent: "Düzen" }));
             const pref = this._layoutPref(), sel = el("select", {}, LAYOUT_LABEL.map(([v, t]) => el("option", { value: v, textContent: t, selected: (pref.url ? pref.v : (this._saved().layout || "auto")) === v })));
