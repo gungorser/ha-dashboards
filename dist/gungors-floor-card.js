@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.57.4";
+const CARD_VERSION = "1.57.5";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -848,7 +848,7 @@ class GungorsFloorCard extends HTMLElement {
     const lim = { sun: [0, 3], sky: [0, 3], indoor: [3, 10] };
     for (const r in lim) if (o.gain && num(o.gain[r])) this._post({ gf: "set-gain", role: r, value: Math.min(lim[r][1], Math.max(lim[r][0], o.gain[r])) });
     this._applyCutgroup();
-    if (num(o.base)) this._post({ gf: "set-base", value: Math.min(1, Math.max(0, o.base)) });
+    if (num(o.base)) this._post({ gf: "set-base", value: Math.min(0.1, Math.max(0, o.base)) });
     if (num(o.time)) { this._timeOv = Math.min(24, Math.max(0, o.time)); this._post({ gf: "set", id: "time", value: String(Math.floor(this._timeOv)).padStart(2, "0") + ":" + String(Math.round((this._timeOv % 1) * 60) % 60).padStart(2, "0") }); }
   }
   _applyCutgroup() {
@@ -1154,8 +1154,10 @@ class GungorsFloorCard extends HTMLElement {
     // tap opening the popup (the dock's screen acts on pointerup) lands on this backdrop and must not close it
     const back = root.querySelector(".pop");
     let downOnBack = false;
-    back.addEventListener("pointerdown", (e) => { downOnBack = e.target === e.currentTarget; });
-    back.addEventListener("click", (e) => { if (e.target === e.currentTarget && downOnBack) this._closePopup(); downOnBack = false; });
+    let upOnBack = false;
+    back.addEventListener("pointerdown", (e) => { downOnBack = e.target === e.currentTarget; upOnBack = false; });
+    back.addEventListener("pointerup", (e) => { upOnBack = e.target === e.currentTarget; });
+    back.addEventListener("click", (e) => { if (e.target === e.currentTarget && downOnBack && upOnBack) this._closePopup(); downOnBack = false; upOnBack = false; });
     window.addEventListener("keydown", pop.onKey);
     document.body.appendChild(host);
     this._pop = pop;
@@ -1222,10 +1224,10 @@ class GungorsFloorCard extends HTMLElement {
             const hh = this._timeOv != null ? this._timeOv : (S.time != null ? S.time : new Date().getHours() + new Date().getMinutes() / 60);
             const fmtH = (h) => String(Math.floor(h)).padStart(2, "0") + ":" + String(Math.round((h % 1) * 60) % 60).padStart(2, "0");
             out.push(el("div", { className: "sh", textContent: "Işık" }));
-            out.push(row("taban ışık", ...range(0, 1, 0.01, S.base != null ? S.base : 0.15, (x) => { this._save((o) => { o.base = x; }); this._post({ gf: "set-base", value: x }); }, (x) => x.toFixed(2))));
+            out.push(row("taban ışık", ...range(0, 0.1, 0.002, Math.min(0.1, S.base != null ? S.base : 0.05), (x) => { this._save((o) => { o.base = x; }); this._post({ gf: "set-base", value: x }); }, (x) => x.toFixed(3))));
             out.push(row("saat", ...range(0, 24, 0.25, hh, (h) => { this._timeOv = h; this._save((o) => { o.time = h; }); this._post({ gf: "set", id: "time", value: fmtH(h) }); }, fmtH)));
             out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._save((o) => { delete o.time; }); this._sent.time = null; this._feed(); if (this._pstate) this._pstate.time = null; this._post({ gf: "get-state" }); draw(); } })));
-            out.push(gain("güneş", "sun", 0, 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 0, 3, 0.05, (x) => x.toFixed(1)), gain("iç gün", "indoor", 3, 10, 0.1, (x) => x.toFixed(1)));
+            out.push(gain("güneş", "sun", 0, 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 0, 3, 0.05, (x) => x.toFixed(2)), gain("iç gün", "indoor", 3, 10, 0.1, (x) => x.toFixed(1)));
             out.push(el("div", { className: "sh", textContent: "Düzen" }));
             const pref = this._layoutPref(), sel = el("select", {}, LAYOUT_LABEL.map(([v, t]) => el("option", { value: v, textContent: t, selected: (pref.url ? pref.v : (this._saved().layout || "auto")) === v })));
             sel.disabled = pref.url;
