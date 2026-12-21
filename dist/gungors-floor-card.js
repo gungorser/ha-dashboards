@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.54.0";
+const CARD_VERSION = "1.55.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -292,6 +292,11 @@ const POP_CSS = `
   .sr input[type=checkbox]{width:22px;height:22px}
   .sr .v{min-width:44px;text-align:right;opacity:.7}
   .sr button,.sbtn{min-height:36px;padding:0 12px;border:1px solid rgba(127,127,127,.5);border-radius:9px;background:none;color:inherit;font:inherit;cursor:pointer}
+  details.grp{border-top:1px solid rgba(127,127,127,.25);margin-top:4px}
+  details.grp>summary{list-style:none;cursor:pointer;min-height:44px;display:flex;align-items:center;padding:0 6px;font:500 13px Roboto,"Segoe UI",Arial,sans-serif;letter-spacing:.05em;text-transform:uppercase;opacity:.8}
+  details.grp>summary::after{content:"▸";margin-left:auto;transition:transform .15s}
+  details.grp[open]>summary::after{transform:rotate(90deg)}
+  .mockc{margin:4px 0}
   .sh{margin:10px 6px 2px;font:500 12px Roboto,"Segoe UI",Arial,sans-serif;letter-spacing:.05em;text-transform:uppercase;opacity:.6}
   .sn{margin:4px 6px;font-size:12px;opacity:.6}
   .dim{opacity:.4;pointer-events:none}
@@ -689,6 +694,7 @@ class GungorsFloorCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    if (this._mockCards) for (const c of this._mockCards) c.hass = hass;
     if (!this._root) this._build();
     this._feed();
     this._renderList(false);
@@ -713,7 +719,7 @@ class GungorsFloorCard extends HTMLElement {
   _fit() {
     if (!this._card) return;
     const top = this.getBoundingClientRect().top + window.scrollY;
-    const H = Math.max(200, Math.floor(window.innerHeight - Math.max(0, top)));
+    const H = Math.max(200, Math.floor(this._vh() - Math.max(0, top) - this._bottomReserve()));
     const W = this.clientWidth || this._card.clientWidth;
     if (!W) return;
     const T = Math.max(52, Math.min(84, Math.round(Math.min(W, H) * 0.12)));
@@ -725,6 +731,25 @@ class GungorsFloorCard extends HTMLElement {
     this._wrap.style.width = Math.max(80, w) + "px";
     if (lay !== this._lay) { this._lay = lay; if (this._page) this._buildDock(); }
     this._fitDock();
+  }
+
+  // visible height: the smallest of the window, the visual viewport and the document (an Android system bar or a mobile
+  // address bar must not push the card below the fold, which made the page scroll)
+  _vh() {
+    const vv = window.visualViewport, de = document.documentElement;
+    return Math.min(window.innerHeight, vv ? vv.height + vv.offsetTop : 1e9, de && de.clientHeight ? de.clientHeight : 1e9);
+  }
+
+  // space kept free at the bottom: the system gesture/nav bar (safe-area inset, or the user's "alt boşluk" setting when larger)
+  _bottomReserve() {
+    if (!this._probe) {
+      this._probe = document.createElement("div");
+      this._probe.style.cssText = "position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom,0px);pointer-events:none;visibility:hidden";
+      this._root.appendChild(this._probe);
+    }
+    const inset = this._probe.getBoundingClientRect().height || 0;
+    const user = Number(this._saved().bottom) || 0;
+    return Math.max(inset, user);
   }
 
   // the layout asked for: the dashboard URL (?layout=), else the settings popup's choice, else the card option; "auto" or none = auto
@@ -763,6 +788,7 @@ class GungorsFloorCard extends HTMLElement {
     this._lay = "ortho";
     this._onResize = () => this._fit();
     window.addEventListener("resize", this._onResize);
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", this._onResize);
     new ResizeObserver(() => this._fit()).observe(this);
     new ResizeObserver(() => this._fitDock()).observe(this._wrap);
     requestAnimationFrame(() => this._fit());
@@ -1131,14 +1157,21 @@ class GungorsFloorCard extends HTMLElement {
           else if (tab === "mock") {
             if (!S.mocks.length) out.push(el("div", { className: "msg", textContent: "Bu katta mock eleman yok." }));
             for (const m of S.mocks) {
-              const e = this._map.get(m.id), ha = e && e.entity, st = ha && this._hass.states[ha];
-              const val = st && !isNaN(parseFloat(st.state)) ? parseFloat(st.state) : m.value;
-              const [r, v] = range(0, 100, 1, val, (x) => {
-                if (ha && NUMBER_DOMAINS.includes(ha.split(".")[0])) this._hass.callService(ha.split(".")[0], "set_value", { entity_id: ha, value: x });
-                else this._post({ gf: "set", id: m.id, value: x });
-              }, (x) => Math.round(x) + "%");
-              const b = ha ? [el("button", { textContent: "HA", onclick: () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: ha }, bubbles: true, composed: true })) })] : [];
-              out.push(row(m.name, r, v, ...b));
+              const e = this._map.get(m.id), ha = e && e.entity;
+              if (!ha) {                                   // no Home Assistant entity: the page's own slider
+                const [r, v] = range(0, 100, 1, m.value, (x) => this._post({ gf: "set", id: m.id, value: x }), (x) => Math.round(x) + "%");
+                out.push(row(m.name, r, v)); continue;
+              }
+              // the entity's own Home Assistant card (tile with its slider; a hold opens the details)
+              const holder = el("div", { className: "mockc" });
+              out.push(holder);
+              window.loadCardHelpers().then((h) => {
+                const dom = ha.split(".")[0];
+                const card = h.createCardElement({ type: "tile", entity: ha, name: m.name, hide_state: false,
+                  features: NUMBER_DOMAINS.includes(dom) ? [{ type: "numeric-input", style: "slider" }] : dom === "cover" ? [{ type: "cover-position" }] : [] });
+                card.hass = this._hass; holder.appendChild(card);
+                this._mockCards = (this._mockCards || []).filter((c) => c.isConnected).concat(card);
+              }).catch(() => { holder.textContent = m.name + " (" + ha + ")"; });
             }
           } else {
             const gain = (label, role, min, max, step, fmt) => row(label, ...range(min, max, step, Math.min(max, Math.max(min, S.roleGain[role])), (x) => { this._save((o) => { (o.gain = o.gain || {})[role] = x; }); this._post({ gf: "set-gain", role, value: x }); }, fmt));
@@ -1154,6 +1187,7 @@ class GungorsFloorCard extends HTMLElement {
             sel.disabled = pref.url;
             sel.onchange = () => { this._save((o) => { o.layout = sel.value; }); this._relayout(); };
             out.push(row("arayüz düzeni", sel));
+            out.push(row("alt boşluk (telefon çubuğu)", ...range(0, 120, 4, Number(this._saved().bottom) || 0, (x) => { this._save((o) => { o.bottom = x; }); this._fit(); }, (x) => Math.round(x) + "px")));
             if (pref.url) out.push(el("div", { className: "sn", textContent: "Adres çubuğundaki ?layout= ayarı geçerli: " + pref.v }));
             out.push(el("div", { className: "sh", textContent: "Kamera" }));
             const tick = (label, key, dim) => {
@@ -1166,6 +1200,19 @@ class GungorsFloorCard extends HTMLElement {
             out.push(el("div", { className: "sn", textContent: S.view.custom ? "Özel kamera açık." : "Kamera: render kamerası (varsayılan). Bir kamera seçeneği değişince özel kamera açılır." }));
             if (S.view.custom) out.push(el("button", { className: "sbtn", textContent: "Kamerayı varsayılana döndür", onclick: () => { this._save((o) => { delete o.view; }); this._post({ gf: "reset-view" }); } }));
             out.push(el("button", { className: "sbtn", textContent: "Varsayılan (tüm ayarlar)", onclick: () => this._resetSettings() }));
+          }
+          if (tab === "ayar" && S) {
+            // group: every ".sh" header starts a collapsible section (the first one stays open; the open state is kept while the popup lives)
+            const grouped = [out[0]]; let cur = null;
+            this._grpOpen = this._grpOpen || { "Işık": true };
+            for (const n of out.slice(1)) {
+              if (n.className === "sh") {
+                cur = el("details", { className: "grp", open: !!this._grpOpen[n.textContent] }, [el("summary", { textContent: n.textContent })]);
+                const key = n.textContent; cur.addEventListener("toggle", () => { this._grpOpen[key] = cur.open; });
+                grouped.push(cur);
+              } else (cur || { append: (x) => grouped.push(x) }).append(n);
+            }
+            body.replaceChildren(...grouped); return;
           }
           body.replaceChildren(...out);
         };
