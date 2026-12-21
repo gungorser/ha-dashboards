@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.57.2";
+const CARD_VERSION = "1.57.3";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -1006,6 +1006,16 @@ class GungorsFloorCard extends HTMLElement {
         send("move:" + id, { gf: "move", id, value: st === "opening" || st === "closing" ? st : null });
       }
     }
+    // lamps of the other floors: their light leaks into this floor (stairwell), the page needs their state under the lamp's page id
+    this._floors.forEach((f, i) => {
+      if (i === this._fi) return;
+      for (const [id, e] of f.map) {
+        const st = e && e.entity && e.entity.startsWith("light.") && this._hass.states[e.entity];
+        if (!st) continue;
+        const rgb = (st.attributes.rgb_color || [255, 255, 255]).slice(0, 3), b = st.attributes.brightness;
+        send("leak:" + f.floor + ":" + id, { gf: "set", id, value: rgb.concat(st.state !== "on" ? 0 : b != null ? Math.round(b / 2.55) / 100 : 1) });
+      }
+    });
     for (const [id, e] of this._local) {                // page-only covers: their position from this browser
       if (e.color) send("color:" + id, { gf: "color", id, value: e.color });
       send("available:" + id, { gf: "available", id, value: true });
