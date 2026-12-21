@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.57.0";
+const CARD_VERSION = "1.57.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -1191,10 +1191,17 @@ class GungorsFloorCard extends HTMLElement {
               }
               // the entity's own Home Assistant card (tile with its slider; a hold opens the details)
               const holder = el("div", { className: "mockc" });
+              // the popup lives on document.body, outside Home Assistant's element tree: its more-info events never reach the
+              // dialog manager, so pass them on from the card itself
+              holder.addEventListener("hass-more-info", (ev) => {
+                ev.stopPropagation();
+                this.dispatchEvent(new CustomEvent("hass-more-info", { detail: ev.detail, bubbles: true, composed: true }));
+              });
               out.push(holder);
               window.loadCardHelpers().then((h) => {
                 const dom = ha.split(".")[0];
                 const card = h.createCardElement({ type: "tile", entity: ha, name: m.name, hide_state: false,
+                  tap_action: { action: "more-info" }, hold_action: { action: "more-info" },
                   features: NUMBER_DOMAINS.includes(dom) ? [{ type: "numeric-input", style: "slider" }] : dom === "cover" ? [{ type: "cover-position" }] : [] });
                 card.hass = this._hass; holder.appendChild(card);
                 this._mockCards = (this._mockCards || []).filter((c) => c.isConnected).concat(card);
