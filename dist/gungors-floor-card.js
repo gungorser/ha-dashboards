@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.60.0";
+const CARD_VERSION = "1.60.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -386,6 +386,7 @@ const SIDE_CSS = `
   .side .k{display:inline-block;padding:0 4px;margin-right:3px;border-radius:4px;border:1px solid #8cc4ff;background:#0d3b85;font-size:10px;line-height:11px;color:#fff}
 `;
 const CSS = `${SIDE_CSS}
+  :host{display:block}
   ha-card{overflow:hidden;background:#3a3a3a;-webkit-tap-highlight-color:transparent;
           display:flex;align-items:center;justify-content:center}
   .wrap{position:relative;flex:none;width:100%;aspect-ratio:16 / 9}
@@ -795,8 +796,7 @@ class GungorsFloorCard extends HTMLElement {
 
   _layoutFor(W, H) {
     if (this._layoutPref().v !== "auto") return "ortho";
-    const r = (this._ext || this._ratio) / (W / H);
-    return r >= 1 ? "yatay" : "dikey";
+    return W < H ? "yatay" : "dikey";       // portrait: bars above / below; landscape: bars at the sides
   }
 
   // the camera of the mode (the page keeps no camera options of its own any more)
@@ -825,7 +825,8 @@ class GungorsFloorCard extends HTMLElement {
     this._onResize = () => this._fit();
     window.addEventListener("resize", this._onResize);
     if (window.visualViewport) window.visualViewport.addEventListener("resize", this._onResize);
-    new ResizeObserver(() => this._fit()).observe(this);
+    const ro = new ResizeObserver(() => this._fit());      // the host was inline (no size to observe): the sidebar opening or closing changed the width without a window resize
+    ro.observe(this); ro.observe(this._card);
     new ResizeObserver(() => this._fitDock()).observe(this._wrap);
     requestAnimationFrame(() => this._fit());
     // remote: keys of this document and of the page's (focus may be in the iframe); a touch or click drops the pick
