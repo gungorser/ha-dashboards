@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.58.1";
+const CARD_VERSION = "1.58.2";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -852,8 +852,8 @@ class GungorsFloorCard extends HTMLElement {
     if (num(o.base)) this._post({ gf: "set-base", value: Math.min(0.1, Math.max(0, o.base)) });
     if (num(o.time)) { this._timeOv = Math.min(24, Math.max(0, o.time)); this._post({ gf: "set", id: "time", value: String(Math.floor(this._timeOv)).padStart(2, "0") + ":" + String(Math.round((this._timeOv % 1) * 60) % 60).padStart(2, "0") }); }
   }
-  // touch squares on small items: {min: draw only when the item is smaller than this (m; 0 = never), size: scale, alpha: fill}
-  _squares() { const q = this._saved().sq || {}, n = (x, d) => (typeof x === "number" && isFinite(x) ? x : d); return { min: n(q.min, 0.5), size: n(q.size, 1), alpha: n(q.alpha, 0.32) }; }
+  // touch squares on small items: {min: draw other items only below this size (m; 0 = never), side: side of every square (m), alpha: fill}
+  _squares() { const q = this._saved().sq || {}, n = (x, d) => (typeof x === "number" && isFinite(x) ? x : d); return { min: n(q.min, 0.5), side: n(q.side, 0.4), alpha: n(q.alpha, 0.32) }; }
   _applySquares() { this._post({ gf: "set-squares", ...this._squares() }); }
   _applyCutgroup() {
     const c = this._saved().cutgroup || {};
@@ -1251,7 +1251,7 @@ class GungorsFloorCard extends HTMLElement {
             out.push(el("div", { className: "sn", textContent: "Duvar kesiği (ön kesik / hepsi) açıkken geçerli." }));
             out.push(el("div", { className: "sh", textContent: "Dokunma kareleri" }));
             const sqRow = (label, key, min, max, step, fmt) => row(label, ...range(min, max, step, Math.min(max, Math.max(min, this._squares()[key])), (x) => { this._save((o) => { (o.sq = o.sq || {})[key] = x; }); this._applySquares(); }, fmt));
-            out.push(sqRow("çiz: diğer nesneler bundan küçükse (0 = hiç)", "min", 0, 3, 0.05, (x) => x <= 0 ? "hiç" : x.toFixed(2) + " m"), sqRow("kare boyutu", "size", 0.5, 2.5, 0.05, (x) => "×" + x.toFixed(2)), sqRow("kare saydamlığı (dolgu)", "alpha", 0, 1, 0.02, (x) => Math.round(x * 100) + "%"));
+            out.push(sqRow("çiz: diğer nesneler bundan küçükse (0 = hiç)", "min", 0, 3, 0.05, (x) => x <= 0 ? "hiç" : x.toFixed(2) + " m"), sqRow("kare boyutu (hepsi aynı)", "side", 0.1, 1.5, 0.05, (x) => x.toFixed(2) + " m"), sqRow("kare saydamlığı (dolgu)", "alpha", 0, 1, 0.02, (x) => Math.round(x * 100) + "%"));
             out.push(el("div", { className: "sn", textContent: "Işık ve kamera hep çizilir; renk alana göre (ışık sarı, kamera yeşil). Büyük nesneler (çöp kutusu) zaten tıklanabilir." }));
             out.push(el("div", { className: "sh", textContent: "Kamera" }));
             const tick = (label, key, dim) => {
