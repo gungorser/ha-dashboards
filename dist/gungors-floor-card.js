@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.57.5";
+const CARD_VERSION = "1.58.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -847,10 +847,14 @@ class GungorsFloorCard extends HTMLElement {
     }
     const lim = { sun: [0, 3], sky: [0, 3], indoor: [3, 10] };
     for (const r in lim) if (o.gain && num(o.gain[r])) this._post({ gf: "set-gain", role: r, value: Math.min(lim[r][1], Math.max(lim[r][0], o.gain[r])) });
+    this._applySquares();
     this._applyCutgroup();
     if (num(o.base)) this._post({ gf: "set-base", value: Math.min(0.1, Math.max(0, o.base)) });
     if (num(o.time)) { this._timeOv = Math.min(24, Math.max(0, o.time)); this._post({ gf: "set", id: "time", value: String(Math.floor(this._timeOv)).padStart(2, "0") + ":" + String(Math.round((this._timeOv % 1) * 60) % 60).padStart(2, "0") }); }
   }
+  // touch squares on small items: {min: draw only when the item is smaller than this (m; 0 = never), size: scale, alpha: fill}
+  _squares() { const q = this._saved().sq || {}, n = (x, d) => (typeof x === "number" && isFinite(x) ? x : d); return { min: n(q.min, 0.45), size: n(q.size, 1), alpha: n(q.alpha, 0.32) }; }
+  _applySquares() { this._post({ gf: "set-squares", ...this._squares() }); }
   _applyCutgroup() {
     const c = this._saved().cutgroup || {};
     this._post({ gf: "set-cutgroup", door: c.door || "none", wardrobe: c.wardrobe || "none" });
@@ -861,6 +865,7 @@ class GungorsFloorCard extends HTMLElement {
     this._post({ gf: "set-gain", role: "sun", value: 1 }); this._post({ gf: "set-gain", role: "sky", value: 3 }); this._post({ gf: "set-gain", role: "indoor", value: 3 });
     this._post({ gf: "set-base", value: null });
     this._post({ gf: "set-cutgroup", door: "none", wardrobe: "none" });
+    this._applySquares();
     this._timeOv = null; this._sent.time = null; this._feed();
     this._post({ gf: "get-state" });
     this._relayout();
@@ -1244,6 +1249,10 @@ class GungorsFloorCard extends HTMLElement {
             };
             out.push(cgSel("kapılar", "door"), cgSel("gardıroplar", "wardrobe"));
             out.push(el("div", { className: "sn", textContent: "Duvar kesiği (ön kesik / hepsi) açıkken geçerli." }));
+            out.push(el("div", { className: "sh", textContent: "Dokunma kareleri" }));
+            const sqRow = (label, key, min, max, step, fmt) => row(label, ...range(min, max, step, Math.min(max, Math.max(min, this._squares()[key])), (x) => { this._save((o) => { (o.sq = o.sq || {})[key] = x; }); this._applySquares(); }, fmt));
+            out.push(sqRow("çiz: nesne bundan küçükse (0 = hiç)", "min", 0, 3, 0.05, (x) => x <= 0 ? "hiç" : x.toFixed(2) + " m"), sqRow("kare boyutu", "size", 0.5, 2.5, 0.05, (x) => "×" + x.toFixed(2)), sqRow("kare saydamlığı (dolgu)", "alpha", 0, 1, 0.02, (x) => Math.round(x * 100) + "%"));
+            out.push(el("div", { className: "sn", textContent: "Renk alana göre: ışık sarı, kamera yeşil. Büyük nesneler (çöp kutusu) zaten tıklanabilir." }));
             out.push(el("div", { className: "sh", textContent: "Kamera" }));
             const tick = (label, key, dim) => {
               const c = el("input", { type: "checkbox", checked: !!S.view[key] });
