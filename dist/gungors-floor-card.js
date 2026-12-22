@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.59.0";
+const CARD_VERSION = "1.59.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -545,13 +545,14 @@ const CSS = `${SIDE_CSS}
   .dock.dikey .fam{flex-direction:column}
   .dock.bar .fam .fc{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);border-radius:50%;border:2px solid #a8dcff;box-sizing:border-box}
   .dock.bar .fam img{position:static;width:100%;height:100%;object-fit:cover;object-position:50% 20%}
-  .xpanel{position:absolute;display:none;flex-direction:column;gap:8px;padding:10px;box-sizing:border-box;pointer-events:auto;min-width:170px;
+  .xpanel{position:absolute;display:none;flex-direction:column;align-items:center;gap:8px;padding:10px;box-sizing:border-box;pointer-events:auto;min-width:170px;
           background:linear-gradient(#0b3a86,#051a40);border:2px solid #a8dcff;border-radius:10px;box-shadow:0 6px 16px rgba(0,0,0,.5);z-index:4}
   .xpanel.open{display:flex}
   .dock.yatay .xpanel{left:8px;top:calc(var(--T) + 8px)}
-  .dock.dikey .xpanel{right:calc(var(--T) * 1.7 + 8px);top:8px}
+  .dock.dikey .xpanel{right:calc(var(--T) * 1.7 + 8px);top:50%;transform:translateY(-50%);max-height:calc(100% - 16px);overflow:auto}   /* level with the expand button in the middle of the bar */
   .xpanel .inbox{position:static;display:flex;flex-direction:column}
-  .xpanel .setbtn{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);align-self:flex-start;flex:none}
+  .xpanel .setbtn{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);align-self:center;flex:none}
+  .xpanel .inbox{align-items:center}
   .xpanel .setbtn ha-icon{--mdc-icon-size:calc(var(--T) * .44)}
   .dock.bar .screen{display:none}
 `;
