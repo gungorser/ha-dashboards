@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.58.2";
+const CARD_VERSION = "1.59.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -252,8 +252,10 @@ const LAYOUTS = {
   yatay: { bar: true, edge: "bottom", open: "up", clock: "tl", avatar: "tr" },
   dikey: { bar: true, edge: "left", open: "right", clock: "tr", avatar: "br" },
 };
-const LAYOUT_ALIAS = { auto: "auto", ortho: "ortho", yatay: "yatay", dikey: "dikey", wide: "yatay", horizontal: "yatay", tall: "dikey", vertical: "dikey" };
-const LAYOUT_LABEL = [["auto", "Otomatik"], ["ortho", "Ortho (açılı dock)"], ["yatay", "Yatay taskbar"], ["dikey", "Dikey taskbar"]];
+// three modes: auto (top-down, turned by the screen, the bars take the free side: side or top/bottom), ortho (45 degrees, angled dock), custom (ortho, finger rotation)
+const LAYOUT_ALIAS = { auto: "auto", ortho: "ortho", custom: "custom", yatay: "auto", dikey: "auto", wide: "auto", horizontal: "auto", tall: "auto", vertical: "auto" };
+const LAYOUT_LABEL = [["auto", "Otomatik"], ["ortho", "Ortho"], ["custom", "Özel (parmakla döner)"]];
+const MODE_VIEW = { auto: { top: true, lock: true, diag: false, rotate: false }, ortho: { top: false, lock: false, diag: true, rotate: false }, custom: { top: false, lock: false, diag: true, rotate: true } };
 const DOCK_KEYS = ["screen", "cut", "floor"];     // the floor's program buttons come between cut and floor (_dockKeys)
 const CUT_LABEL = { none: "duvar", front: "ön kesik", all: "hepsi" };
 const CUT_KEY = "gungors-floor-card.cut";
@@ -745,11 +747,18 @@ class GungorsFloorCard extends HTMLElement {
     if (!W) return;
     const T = Math.max(52, Math.min(84, Math.round(Math.min(W, H) * 0.12)));
     const lay = this._layoutFor(W, H);
-    // the picture is centred; a bar layout keeps a strip free on both sides of the bar's axis (the bar on one, the clock and family on the other): T px above / below, 1.7 T left / right (the clock needs the width)
-    const w = lay === "yatay" ? Math.min(W, (H - 2 * T) * this._ratio) : lay === "dikey" ? Math.min(W - 2 * Math.round(T * 1.7), H * this._ratio) : Math.min(W, H * this._ratio);
+    const auto = this._layoutPref().v === "auto";
+    // auto: the picture frame is the free area (the bar takes T on one axis, the clock/family strip the same on the other), the canvas fills it and the floor is fitted inside;
+    // ortho / custom: the render's frame (aspect of the render), the canvas fills it
+    let w, h = null;
+    if (auto) { if (lay === "yatay") { w = W; h = H - 2 * T; } else { w = W - 2 * Math.round(T * 1.7); h = H; } }
+    else w = Math.min(W, H * this._ratio);
     this._T = T; this._cw = W; this._ch = H;
     this._card.style.height = H + "px";
     this._wrap.style.width = Math.max(80, w) + "px";
+    this._wrap.style.height = h == null ? "" : Math.max(80, h) + "px";
+    const orient = W > H ? "landscape" : "portrait";
+    if (orient !== this._orientSent) { this._orientSent = orient; this._post({ gf: "set-orient", value: orient }); }
     if (lay !== this._lay) { this._lay = lay; if (this._page) this._buildDock(); }
     this._fitDock();
   }
@@ -784,10 +793,15 @@ class GungorsFloorCard extends HTMLElement {
   }
 
   _layoutFor(W, H) {
-    const p = this._layoutPref().v;
-    if (p !== "auto") return p;
-    const r = this._ratio / (W / H);
-    return Math.abs(r - 1) < 0.02 ? "ortho" : r > 1 ? "yatay" : "dikey";
+    if (this._layoutPref().v !== "auto") return "ortho";
+    const r = (this._ext || this._ratio) / (W / H);
+    return r >= 1 ? "yatay" : "dikey";
+  }
+
+  // the camera of the mode (the page keeps no camera options of its own any more)
+  _applyMode() {
+    this._ext = null;
+    this._post({ gf: "set-view", value: { ...MODE_VIEW[this._layoutPref().v] } });
   }
 
   _relayout() { this._lay = ""; this._fit(); }
@@ -841,10 +855,7 @@ class GungorsFloorCard extends HTMLElement {
   _save(fn) { try { const o = this._saved(); fn(o); localStorage.setItem("gungors-floor-settings", JSON.stringify(o)); } catch (e) { /* storage off */ } }
   _applySaved() {
     const o = this._saved(), num = (x) => typeof x === "number" && isFinite(x);
-    if (o.view && typeof o.view === "object") {
-      const v = {}; for (const k of ["rotate", "top", "diag", "lock"]) if (o.view[k] === true) v[k] = true;
-      if (Object.keys(v).length) this._post({ gf: "set-view", value: v });
-    }
+    this._applyMode();
     const lim = { sun: [0, 3], sky: [0, 3], indoor: [3, 10] };
     for (const r in lim) if (o.gain && num(o.gain[r])) this._post({ gf: "set-gain", role: r, value: Math.min(lim[r][1], Math.max(lim[r][0], o.gain[r])) });
     this._applySquares();
@@ -862,6 +873,7 @@ class GungorsFloorCard extends HTMLElement {
   _resetSettings() {
     try { localStorage.removeItem("gungors-floor-settings"); } catch (e) { /* */ }
     this._post({ gf: "reset-view" });
+    this._applyMode();
     this._post({ gf: "set-gain", role: "sun", value: 1 }); this._post({ gf: "set-gain", role: "sky", value: 3 }); this._post({ gf: "set-gain", role: "indoor", value: 3 });
     this._post({ gf: "set-base", value: null });
     this._post({ gf: "set-cutgroup", door: "none", wardrobe: "none" });
@@ -894,12 +906,15 @@ class GungorsFloorCard extends HTMLElement {
       this._linkSent = null;                  // a reloaded page has no link: send it again
       this._wrap.style.aspectRatio = d.W + " / " + d.H;
       this._ratio = d.W / d.H;
+      this._orientSent = null;
       this._fit();
       this._hlSent = null;                    // a new page or floor glows nothing yet
       if (this._kz === "house" && !this._navigable().includes(this._kid)) this._kz = null;   // another floor
       this._buildDock();
       this._feed();
       if (d.settings) this._applySaved();
+    } else if (d.gf === "extent") {            // the floor's shape on screen (free camera): the auto mode sizes its bars from it
+      if (d.ratio > 0 && Math.abs(d.ratio / (this._ext || 1) - 1) > 0.01) { this._ext = d.ratio; if (this._layoutPref().v === "auto") this._relayout(); }
     } else if (d.gf === "state") {
       this._pstate = d;                       // answer to get-state: the settings popup shows it
       if (this._settingsRender) this._settingsRender();
@@ -1234,9 +1249,9 @@ class GungorsFloorCard extends HTMLElement {
             out.push(row("saat: şimdiki zaman", el("button", { textContent: "şimdi", onclick: () => { this._timeOv = null; this._save((o) => { delete o.time; }); this._sent.time = null; this._feed(); if (this._pstate) this._pstate.time = null; this._post({ gf: "get-state" }); draw(); } })));
             out.push(gain("güneş", "sun", 0, 3, 0.05, (x) => x.toFixed(2)), gain("kubbe", "sky", 0, 3, 0.05, (x) => x.toFixed(2)), gain("iç gün", "indoor", 3, 10, 0.1, (x) => x.toFixed(1)));
             out.push(el("div", { className: "sh", textContent: "Düzen" }));
-            const pref = this._layoutPref(), sel = el("select", {}, LAYOUT_LABEL.map(([v, t]) => el("option", { value: v, textContent: t, selected: (pref.url ? pref.v : (this._saved().layout || "auto")) === v })));
+            const pref = this._layoutPref(), sel = el("select", {}, LAYOUT_LABEL.map(([v, t]) => el("option", { value: v, textContent: t, selected: pref.v === v })));
             sel.disabled = pref.url;
-            sel.onchange = () => { this._save((o) => { o.layout = sel.value; }); this._relayout(); };
+            sel.onchange = () => { this._save((o) => { o.layout = sel.value; }); this._applyMode(); this._relayout(); };
             out.push(row("arayüz düzeni", sel));
             out.push(row("alt boşluk (telefon çubuğu)", ...range(0, 120, 4, Number(this._saved().bottom) || 0, (x) => { this._save((o) => { o.bottom = x; }); this._fit(); }, (x) => Math.round(x) + "px")));
             if (pref.url) out.push(el("div", { className: "sn", textContent: "Adres çubuğundaki ?layout= ayarı geçerli: " + pref.v }));
@@ -1253,16 +1268,6 @@ class GungorsFloorCard extends HTMLElement {
             const sqRow = (label, key, min, max, step, fmt) => row(label, ...range(min, max, step, Math.min(max, Math.max(min, this._squares()[key])), (x) => { this._save((o) => { (o.sq = o.sq || {})[key] = x; }); this._applySquares(); }, fmt));
             out.push(sqRow("çiz: diğer nesneler bundan küçükse (0 = hiç)", "min", 0, 3, 0.05, (x) => x <= 0 ? "hiç" : x.toFixed(2) + " m"), sqRow("kare boyutu (hepsi aynı)", "side", 0.1, 1.5, 0.05, (x) => x.toFixed(2) + " m"), sqRow("kare saydamlığı (dolgu)", "alpha", 0, 1, 0.02, (x) => Math.round(x * 100) + "%"));
             out.push(el("div", { className: "sn", textContent: "Işık ve kamera hep çizilir; renk alana göre (ışık sarı, kamera yeşil). Büyük nesneler (çöp kutusu) zaten tıklanabilir." }));
-            out.push(el("div", { className: "sh", textContent: "Kamera" }));
-            const tick = (label, key, dim) => {
-              const c = el("input", { type: "checkbox", checked: !!S.view[key] });
-              c.onchange = () => { this._save((o) => { (o.view = o.view || {})[key] = c.checked; }); this._post({ gf: "set-view", value: { [key]: c.checked } }); };
-              const r = row(label, c); if (dim) r.classList.add("dim"); return r;
-            };
-            out.push(tick("Ekranı parmakla döndür", "rotate"), tick("Tepeden bak (kapalıysa 45°)", "top"), tick("Çapraz bakış (floorplan3d gibi)", "diag"),
-              tick("Kilit: dikeyde floorplan, yatayda 90° döndürülmüş", "lock", !S.view.top));
-            out.push(el("div", { className: "sn", textContent: S.view.custom ? "Özel kamera açık." : "Kamera: render kamerası (varsayılan). Bir kamera seçeneği değişince özel kamera açılır." }));
-            if (S.view.custom) out.push(el("button", { className: "sbtn", textContent: "Kamerayı varsayılana döndür", onclick: () => { this._save((o) => { delete o.view; }); this._post({ gf: "reset-view" }); } }));
             out.push(el("button", { className: "sbtn", textContent: "Varsayılan (tüm ayarlar)", onclick: () => this._resetSettings() }));
           }
           if (tab === "ayar" && S) {
