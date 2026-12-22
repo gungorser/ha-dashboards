@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.59.1";
+const CARD_VERSION = "1.60.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -1265,6 +1265,19 @@ class GungorsFloorCard extends HTMLElement {
             };
             out.push(cgSel("kapılar", "door"), cgSel("gardıroplar", "wardrobe"));
             out.push(el("div", { className: "sn", textContent: "Duvar kesiği (ön kesik / hepsi) açıkken geçerli." }));
+            const portraits = this._phonePortraits();
+            if (portraits.length) {
+              out.push(el("div", { className: "sh", textContent: "Telefonlar" }));
+              const svcs = this._phoneServices();
+              for (const [i, f] of portraits) {
+                const yamlSvc = f.tap_action.data.variables.notify, cur = (this._saved().phones || {})[i] || yamlSvc;
+                const name = /sercan/i.test(f.image) ? "Sercan" : /melike/i.test(f.image) ? "Melike" : "Portre " + (i + 1);
+                const opts = Array.from(new Set([yamlSvc, cur, ...svcs]));
+                const sel = el("select", {}, opts.map((v) => el("option", { value: v, textContent: v.replace(/^notify\.mobile_app_/, ""), selected: v === cur })));
+                sel.onchange = () => { this._save((o) => { (o.phones = o.phones || {})[i] = sel.value; }); };
+                out.push(row(name + " telefonu (portreye dokununca çalar)", sel));
+              }
+            }
             out.push(el("div", { className: "sh", textContent: "Dokunma kareleri" }));
             const sqRow = (label, key, min, max, step, fmt) => row(label, ...range(min, max, step, Math.min(max, Math.max(min, this._squares()[key])), (x) => { this._save((o) => { (o.sq = o.sq || {})[key] = x; }); this._applySquares(); }, fmt));
             out.push(sqRow("çiz: diğer nesneler bundan küçükse (0 = hiç)", "min", 0, 3, 0.05, (x) => x <= 0 ? "hiç" : x.toFixed(2) + " m"), sqRow("kare boyutu (hepsi aynı)", "side", 0.1, 1.5, 0.05, (x) => x.toFixed(2) + " m"), sqRow("kare saydamlığı (dolgu)", "alpha", 0, 1, 0.02, (x) => Math.round(x * 100) + "%"));
@@ -2150,7 +2163,19 @@ class GungorsFloorCard extends HTMLElement {
 
   _famAct(i) {
     const f = (this._config.family || [])[i], a = f && typeof f === "object" && f.tap_action;
-    return a && a.action && a.action !== "none" ? a : null;
+    if (!(a && a.action && a.action !== "none")) return null;
+    const ph = (this._saved().phones || {})[i];          // settings: which phone this portrait rings (replaces the YAML's notify target)
+    if (ph && a.data && a.data.variables && a.data.variables.notify) return { ...a, data: { ...a.data, variables: { ...a.data.variables, notify: ph } } };
+    return a;
+  }
+
+  // the phones a portrait can ring: the companion apps' notify services; the portraits that ring a phone (YAML: data.variables.notify)
+  _phonePortraits() {
+    return (this._config.family || []).map((f, i) => [i, f]).filter(([, f]) => f && typeof f === "object" && f.tap_action && f.tap_action.data && f.tap_action.data.variables && f.tap_action.data.variables.notify);
+  }
+  _phoneServices() {
+    const n = (this._hass && this._hass.services && this._hass.services.notify) || {};
+    return Object.keys(n).filter((k) => /^mobile_app_/.test(k)).sort().map((k) => "notify." + k);
   }
 
   // a tap on a family portrait: its tap_action; the portrait dims for a moment as feedback
