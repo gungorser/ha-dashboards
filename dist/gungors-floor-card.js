@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.61.0";
+const CARD_VERSION = "1.62.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -749,7 +749,7 @@ class GungorsFloorCard extends HTMLElement {
     if (!W) return;
     const T = Math.max(52, Math.min(84, Math.round(Math.min(W, H) * 0.12)));
     const lay = this._layoutFor(W, H);
-    const auto = this._layoutPref().v === "auto";
+    const auto = true;      // every mode: the picture frame is the free area, the canvas fills it
     // auto: the picture frame is the free area (the bar takes T on one axis, the clock/family strip the same on the other), the canvas fills it and the floor is fitted inside;
     // ortho / custom: the render's frame (aspect of the render), the canvas fills it
     let w, h = null;
@@ -795,7 +795,6 @@ class GungorsFloorCard extends HTMLElement {
   }
 
   _layoutFor(W, H) {
-    if (this._layoutPref().v !== "auto") return "ortho";
     return W < H ? "yatay" : "dikey";       // portrait: bars above / below; landscape: bars at the sides
   }
 
