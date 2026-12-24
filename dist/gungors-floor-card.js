@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.66.3";
+const CARD_VERSION = "1.67.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -571,14 +571,14 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 14px;display:flex;flex-direction:column;
                            align-items:flex-start;justify-content:flex-start;text-align:left}
   .dock.iso .tb .end > .cell{white-space:nowrap}
-  .dock.iso .tb .end > .cell.cut{align-items:flex-end;justify-content:flex-end;text-align:right;padding:0 8px 8px}
+  .dock.iso .tb .end > .cell.cut{align-items:center;justify-content:flex-end;text-align:center;padding:0 2px 8px;font-size:10px}
   .dock.iso .tb .end > .cell.floor{padding:8px 8px}
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
-  .dock.iso .hb .bridge{position:absolute;right:6px;top:6px;flex:none;width:auto;height:auto}
+  .dock.iso .hb .bridge{position:absolute;flex:none;width:auto;height:auto}
   .dock.iso .hb .hud{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:none;box-shadow:none}
   .dock.iso .hb .fam{position:absolute}
-  .dock.iso .xpanel{left:6px;right:auto;top:calc(var(--T) + 2px);width:min(70%,320px);border-radius:12px;border:2px solid #a8dcff;transform-origin:0 0}
+  .dock.iso .xpanel{flex-direction:row;align-items:flex-start;justify-content:flex-start;gap:8px;padding:0;border:0;background:none;box-shadow:none;border-radius:0;animation:none;overflow:auto;transform:none}
   .xpanel .inbox{align-items:center}
   .xpanel .setbtn ha-icon{--mdc-icon-size:calc(var(--T) * .44)}
   .dock.bar .screen{display:none}
@@ -2241,47 +2241,54 @@ class GungorsFloorCard extends HTMLElement {
     this._side.style.transform = `scale(${this._wrap.clientWidth / SIDE.ref})`;
   }
 
-  // ortho / custom dock: flat polygons on the card's corners (W x H px): same slope everywhere (the floor edge slope, 0.707), left edges of clock and dock
-  // aligned, bottom edges of dock and family aligned
+  // ortho / custom dock (1.67.0): flat polygons on the card's corners (W x H px), one slope (the floor edge, 0.707) for every slanted edge:
+  // clock (upper left, its flat bottom edge ends where the dock's flat top ends), dock = KAT end + band (program buttons) + ÖN KESİK end box,
+  // family (lower right, its left edge rises to the level of the ÖN KESİK box top, then slants up)
   _isoFit(W, H) {
     const d = this._dock, svg = d.querySelector(".isosvg");
     if (!svg || !W || !H) return;
     const s = (this._T || 56) / 52, k = Math.SQRT1_2, m = 6;
-    const cw = 150 * s, ch = 58 * s, cy = 26 * s, cd = (ch - cy) / k;
-    const dw = 220 * s, a = cw / 2, dh = (dw - a) * k + ch, top = H - m - dh, bot = H - m;     // the flat top ends under the clock's centre; the lower right end is as tall as the family cell
+    const cw = 150 * s, ch = 58 * s, a = 75 * s, hk = 52 * s, kt = 0.42, kface = 0.404;
+    const bot = H - m, fx = W - m - cw;
+    const dw = Math.min(235 * s, fx - 2 * m - 6), xr = m + dw;
+    const top = bot - ((xr - m - a) * k + ch), xa = m + a - kface * hk;
+    const upper = (x) => top + (x - m - a) * k, lower = (x) => top + hk + (x - xa) * k;
+    const xl = (kt * xr - (top + hk - xa * k - upper(xr))) / (k + kt);
     const P = (pts) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-    const clock = [[m, m], [m + cw, m], [m + cw, m + cy], [m + cw - cd, m + ch], [m, m + ch]];
-    const fx = W - m - cw, fy = H - m - ch;
-    const fam = [[fx + cd, fy], [W - m, fy], [W - m, bot], [fx, bot], [fx, fy + cy]];
-    const outer = [[m, top], [m + a, top], [m + dw, top + (dw - a) * k], [m + dw, bot], [m, bot]];
-    const inner = [[m, top + 44 * s], [m + 46 * s, top + 44 * s], [m + dw - 52 * s, top + 44 * s + (dw - 98 * s) * k], [m + dw - 52 * s, bot], [m, bot]];
-    // the two taps are the band's ends: KAT the upper left end (right edge slanted), ÖN KESİK the lower right end (top edge on the band's slope)
-    const hk = 56 * s, wc = 72 * s, ye = (x) => top + (x - m - a) * k;
-    const kat = [[m, top], [m + a, top], [m + a - hk * 0.33, top + hk], [m, top + hk]];
-    const cut = [[m + dw - wc, ye(m + dw - wc)], [m + dw, ye(m + dw)], [m + dw, bot], [m + dw - wc, bot]];
+    const ax = m + a, crise = 32 * s, crun = crise / k, rx = ax + crun;
+    const clock = [[m, m], [rx, m], [rx, m + ch - crise], [ax, m + ch], [m, m + ch]];
+    const frise = 26 * s, frun = frise / k, fl = bot - ch, ft = fl - frise;
+    const fam = [[fx, bot], [fx, fl], [fx + frun, ft], [W - m, ft], [W - m, bot]];
+    const kat = [[m, top], [m + a, top], [xa, top + hk], [m, top + hk]];
+    const band = [[m + a, top], [xr, upper(xr)], [xl, lower(xl)], [xa, top + hk]];
+    const box = [[xl, lower(xl)], [xr, upper(xr)], [xr, bot], [xl, bot]];
+    const inner = [[m, top + hk + 9 * s], [xa + 2, top + hk + 9 * s], [xl, lower(xl)], [xl, bot], [m, bot]];
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.innerHTML = `<defs><linearGradient id="gfi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
-      <g stroke="#a8dcff" stroke-width="3" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(clock)}"/><polygon points="${P(fam)}"/><polygon points="${P(outer)}"/></g>
       <polygon points="${P(inner)}" fill="#051a40" stroke="rgba(168,220,255,.6)" stroke-width="2"/>
-      <g fill="none" stroke="rgba(168,220,255,.8)" stroke-width="2" stroke-linejoin="round"><polygon points="${P(kat)}"/><polygon points="${P(cut)}"/></g>`;
+      <g stroke="#a8dcff" stroke-width="3" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(clock)}"/><polygon points="${P(fam)}"/><polygon points="${P(kat)}"/><polygon points="${P(band)}"/><polygon points="${P(box)}"/></g>`;
     const put = (el, x, y, w, h) => { el.style.left = x + "px"; el.style.top = y + "px"; el.style.width = w + "px"; el.style.height = h + "px"; };
     const hud = d.querySelector(".hb .hud"), fm = d.querySelector(".hb .fam");
-    if (hud) put(hud, m, m, cw, ch);
-    if (fm) put(fm, fx + cd * 0.5, fy, cw - cd * 0.5, ch);
+    if (hud) put(hud, m, m, rx - m - crun * 0.35, ch);
+    if (fm) put(fm, fx + frun * 0.5, ft + frise * 0.35, cw - frun * 0.5, ch + frise * 0.65);
     const tap = (id, poly) => {
-      const end = d.querySelector(`.tb .cell.${id}`)?.parentElement, cell = d.querySelector(`.tb .cell.${id}`);
+      const cell = d.querySelector(`.tb .cell.${id}`), end = cell && cell.parentElement;
       if (!end) return;
       const x0 = Math.min(...poly.map((q) => q[0])), y0 = Math.min(...poly.map((q) => q[1])), x1 = Math.max(...poly.map((q) => q[0])), y1 = Math.max(...poly.map((q) => q[1]));
       put(end, x0, y0, x1 - x0, y1 - y0);
       const c = poly.map(([x, y]) => `${(x - x0).toFixed(1)}px ${(y - y0).toFixed(1)}px`).join(",");
       cell.style.webkitClipPath = cell.style.clipPath = `polygon(${c})`;
     };
-    tap("floor", kat); tap("cut", cut);
-    // the program buttons sit on the band between the two ends, along its slope (centre line = half the band's vertical thickness below its top edge)
+    tap("floor", kat); tap("cut", box);
+    // the dark cell under the band is the expansion area: its button in the lower left corner, the panel (settings, inbox) inside the cell above it
+    const br = d.querySelector(".hb .bridge"), xp = d.querySelector(".xpanel"), bw = (this._T || 56) - 14;
+    if (br) { br.style.left = (m + 6 * s) + "px"; br.style.top = (bot - 6 * s - bw) + "px"; }
+    if (xp) { const y0 = top + hk + 14 * s; put(xp, m + 8 * s, y0, xa + 70 * s - m, Math.max(20, bot - 6 * s - bw - 6 * s - y0)); xp.style.right = "auto"; xp.style.bottom = "auto"; }
+    // the program buttons sit on the band's centre line, between the two ends
     const bs = d.querySelectorAll(".tb .mid .btn");
     if (bs.length) {
-      const D = 32 * s, th = 44 * s + (a - 46 * s) * k, xs = m + a + 2 * s, xe = m + dw - wc - 2 * s, step = (xe - xs) / bs.length;
-      bs.forEach((b, i) => { const cx = xs + (i + 0.5) * step; b.style.width = b.style.height = D + "px"; b.style.left = (cx - D / 2) + "px"; b.style.top = (ye(cx) + th / 2 - D / 2) + "px"; });
+      const D = 32 * s, xs = xa + 14 * s, xe = xl - 4 * s, step = (xe - xs) / bs.length;
+      bs.forEach((b, i) => { const cx = xs + (i + 0.5) * step; b.style.width = b.style.height = D + "px"; b.style.left = (cx - D / 2) + "px"; b.style.top = ((upper(cx) + lower(cx)) / 2 - D / 2) + "px"; });
     }
   }
 
