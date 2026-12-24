@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.66.2";
+const CARD_VERSION = "1.66.3";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -564,7 +564,9 @@ const CSS = `${SIDE_CSS}
      clock (upper left, lower right corner cut), floor / cut dock (lower left, slanted top edge, split in two taps), family (lower right, upper left corner cut) */
   .dock.iso .isosvg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible;filter:drop-shadow(0 0 8px rgba(90,180,255,.5))}
   .dock.iso .tb,.dock.iso .hb{display:contents}
-  .dock.iso .tb .mid,.dock.iso .hb .bridge:before{display:none}
+  .dock.iso .tb .mid{display:contents}
+  .dock.iso .hb .bridge:before{display:none}
+  .dock.iso .tb .mid .btn{position:absolute;flex:none}
   .dock.iso .tb .end{position:absolute;flex:none;display:block}
   .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 14px;display:flex;flex-direction:column;
                            align-items:flex-start;justify-content:flex-start;text-align:left}
@@ -2246,7 +2248,7 @@ class GungorsFloorCard extends HTMLElement {
     if (!svg || !W || !H) return;
     const s = (this._T || 56) / 52, k = Math.SQRT1_2, m = 6;
     const cw = 150 * s, ch = 58 * s, cy = 26 * s, cd = (ch - cy) / k;
-    const dw = 200 * s, a = cw / 2, dh = (dw - a) * k + ch, top = H - m - dh, bot = H - m;     // the flat top ends under the clock's centre; the lower right end is as tall as the family cell
+    const dw = 220 * s, a = cw / 2, dh = (dw - a) * k + ch, top = H - m - dh, bot = H - m;     // the flat top ends under the clock's centre; the lower right end is as tall as the family cell
     const P = (pts) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
     const clock = [[m, m], [m + cw, m], [m + cw, m + cy], [m + cw - cd, m + ch], [m, m + ch]];
     const fx = W - m - cw, fy = H - m - ch;
@@ -2254,7 +2256,7 @@ class GungorsFloorCard extends HTMLElement {
     const outer = [[m, top], [m + a, top], [m + dw, top + (dw - a) * k], [m + dw, bot], [m, bot]];
     const inner = [[m, top + 44 * s], [m + 46 * s, top + 44 * s], [m + dw - 52 * s, top + 44 * s + (dw - 98 * s) * k], [m + dw - 52 * s, bot], [m, bot]];
     // the two taps are the band's ends: KAT the upper left end (right edge slanted), ÖN KESİK the lower right end (top edge on the band's slope)
-    const hk = 56 * s, wc = 80 * s, ye = (x) => top + (x - m - a) * k;
+    const hk = 56 * s, wc = 72 * s, ye = (x) => top + (x - m - a) * k;
     const kat = [[m, top], [m + a, top], [m + a - hk * 0.33, top + hk], [m, top + hk]];
     const cut = [[m + dw - wc, ye(m + dw - wc)], [m + dw, ye(m + dw)], [m + dw, bot], [m + dw - wc, bot]];
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -2275,6 +2277,12 @@ class GungorsFloorCard extends HTMLElement {
       cell.style.webkitClipPath = cell.style.clipPath = `polygon(${c})`;
     };
     tap("floor", kat); tap("cut", cut);
+    // the program buttons sit on the band between the two ends, along its slope (centre line = half the band's vertical thickness below its top edge)
+    const bs = d.querySelectorAll(".tb .mid .btn");
+    if (bs.length) {
+      const D = 32 * s, th = 44 * s + (a - 46 * s) * k, xs = m + a + 2 * s, xe = m + dw - wc - 2 * s, step = (xe - xs) / bs.length;
+      bs.forEach((b, i) => { const cx = xs + (i + 0.5) * step; b.style.width = b.style.height = D + "px"; b.style.left = (cx - D / 2) + "px"; b.style.top = (ye(cx) + th / 2 - D / 2) + "px"; });
+    }
   }
 
   _clock() {
