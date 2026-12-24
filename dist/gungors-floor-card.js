@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.67.2";
+const CARD_VERSION = "1.67.3";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -571,11 +571,13 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 14px;display:flex;flex-direction:column;
                            align-items:flex-start;justify-content:flex-start;text-align:left}
   .dock.iso .tb .end > .cell{white-space:nowrap}
-  .dock.iso .tb .end > .cell.cut{align-items:center;justify-content:center;text-align:center;padding:0 2px;font-size:10px}
+  .dock.iso .tb .end > .cell.cut{align-items:center;justify-content:center;text-align:center;padding:0 1px;font-size:9px;letter-spacing:0}
   .dock.iso .tb .end > .cell ha-icon{--mdc-icon-size:22px;margin:0 0 2px}
   .dock.iso .tb .end > .cell.floor{align-items:center;justify-content:center;padding:0 10px 0 2px}
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
+  .dock.iso .flys.c{left:calc(100% + 8px);bottom:0;flex-direction:row}
+  .dock.iso .flys .cell{white-space:nowrap;flex:none;padding:0 6px}
   .dock.iso .hb .bridge{position:absolute;flex:none;width:auto;height:auto}
   .dock.iso .hb .hud{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:none;box-shadow:none}
   .dock.iso .hb .fam{position:absolute}
@@ -2248,7 +2250,7 @@ class GungorsFloorCard extends HTMLElement {
   _isoFit(W, H) {
     const d = this._dock, svg = d.querySelector(".isosvg");
     if (!svg || !W || !H) return;
-    const s = (this._T || 56) / 52, k = Math.SQRT1_2, m = 6;
+    const s = (this._T || 56) / 52, k = Math.tan(Math.PI / 6), m = 6;      // every slanted edge of the bent panel: 30 degrees
     const cw = 150 * s, ch = 58 * s, a = 75 * s, hk = 58 * s, kt = 0.36, kface = 0.404;
     const bot = H - m, fx = W - m - cw;
     const dw = Math.min(235 * s, fx - 2 * m - 6), xr = m + dw;
