@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.63.0";
+const CARD_VERSION = "1.63.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -756,12 +756,12 @@ class GungorsFloorCard extends HTMLElement {
     if (!W) return;
     const T = Math.max(52, Math.min(84, Math.round(Math.min(W, H) * 0.12)));
     const lay = this._layoutFor(W, H);
-    const auto = true;      // every mode: the picture frame is the free area, the canvas fills it
+    const auto = this._layoutPref().v === "auto";
     // auto: the picture frame is the free area (the bar takes T on one axis, the clock/family strip the same on the other), the canvas fills it and the floor is fitted inside;
     // ortho / custom: the render's frame (aspect of the render), the canvas fills it
     let w, h = null;
     if (auto) { if (lay === "yatay") { w = W; h = H - 2 * T; } else { w = W - 2 * Math.round(T * 1.7); h = H; } }
-    else w = Math.min(W, H * this._ratio);
+    else { w = W; h = H; }       // ortho / custom: the whole card is the frame and the canvas fills it (the angled dock lies over the picture)
     this._T = T; this._cw = W; this._ch = H;
     this._card.style.height = H + "px";
     this._wrap.style.width = Math.max(80, w) + "px";
@@ -802,6 +802,7 @@ class GungorsFloorCard extends HTMLElement {
   }
 
   _layoutFor(W, H) {
+    if (this._layoutPref().v !== "auto") return "ortho";      // ortho / custom keep their own dock (floor / cut / modes in the lower left)
     return W < H ? "yatay" : "dikey";       // portrait: bars above / below; landscape: bars at the sides
   }
 
@@ -2213,7 +2214,12 @@ class GungorsFloorCard extends HTMLElement {
       d.style.top = -(((this._ch || 0) - this._wrap.clientHeight) / 2) + "px";
       d.style.width = (this._cw || 0) + "px"; d.style.height = (this._ch || 0) + "px";
       d.style.transform = "none";
-    } else d.style.transform = `scale(${this._wrap.clientWidth / this._page.W})`;
+    } else {      // the angled dock is drawn for the baked frame (page.W x page.H): scaled to the card's width and kept in the lower left of the (taller or wider) frame
+      const sc = Math.min(this._wrap.clientWidth / this._page.W, this._wrap.clientHeight / this._page.H);
+      d.style.setProperty("--T", ""); d.style.left = "0px";
+      d.style.top = Math.max(0, this._wrap.clientHeight - this._page.H * sc) + "px";
+      d.style.transform = `scale(${sc})`;
+    }
     this._side.style.transform = `scale(${this._wrap.clientWidth / SIDE.ref})`;
   }
 
