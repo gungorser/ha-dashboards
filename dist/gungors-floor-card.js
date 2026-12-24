@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.64.1";
+const CARD_VERSION = "1.65.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -560,6 +560,17 @@ const CSS = `${SIDE_CSS}
   @keyframes xpr{from{transform:scaleX(.05);opacity:.2}to{transform:none;opacity:1}}
   .xpanel .inbox{position:static;display:flex;flex-direction:column}
   .xpanel .setbtn{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);align-self:center;flex:none}
+  /* ortho / custom (1.65.0): the old ortho layout with the auto bar's cells: clock cell in the frame's upper left corner, family cell in the lower right,
+     floor and cut cells as a small group on the floor axes in the lower left (bottom edge = frame bottom) */
+  .dock.iso .tb{left:6px;right:auto;top:auto;width:auto;height:auto;padding:0;border:0;background:none;box-shadow:none;gap:6px;pointer-events:none;
+                bottom:calc((2.7 * var(--T) + 14px) * .7071 + 6px);transform-origin:0 100%;transform:skewY(35.264deg)}
+  .dock.iso .tb .end{flex:none}.dock.iso .tb .mid{display:none}
+  .dock.iso .hb{position:static;background:none;box-shadow:none;border:0;height:0;padding:0}
+  .dock.iso .hb .bridge{position:absolute;left:calc(6px + var(--T) * 2.2);top:6px;flex:none;width:auto;height:auto}
+  .dock.iso .hb .bridge:before{display:none}
+  .dock.iso .hb .hud{position:absolute;left:6px;top:6px;height:calc(var(--T) - 14px)}
+  .dock.iso .hb .fam{position:absolute;right:6px;bottom:6px}
+  .dock.iso .xpanel{left:6px;right:auto;top:calc(var(--T) + 2px);width:min(70%,320px);border-radius:12px;border:2px solid #a8dcff;transform-origin:0 0}
   .xpanel .inbox{align-items:center}
   .xpanel .setbtn ha-icon{--mdc-icon-size:calc(var(--T) * .44)}
   .dock.bar .screen{display:none}
@@ -2213,18 +2224,10 @@ class GungorsFloorCard extends HTMLElement {
     // box on the floor axes (shear 0.707, as the render's floor edges), in the lower left of the frame
     if (this._lay && this._lay !== "ortho") {
       d.style.setProperty("--T", (this._T || 56) + "px");
-      if (d.classList.contains("iso")) {
-        const T = this._T || 56, cw = this._cw || 0, ch = this._ch || 0, k = Math.SQRT1_2;
-        const need = 2 * (3 * T - 30) + T + 24, Wd = Math.min(cw - 12, Math.max(need, Math.min(cw * 0.55, ch * 0.55 / k, 480))), Hd = 2 * T + 60;     // wide enough for the clock cell, the button and the family cell
-        d.style.width = Wd + "px"; d.style.height = Hd + "px";
-        d.style.left = "6px"; d.style.top = Math.max(0, ch - Hd - Wd * k - 10) + "px";
-        d.style.transformOrigin = "0 0"; d.style.transform = "skewY(35.264deg)";
-      } else {
         d.style.left = -(((this._cw || 0) - this._wrap.clientWidth) / 2) + "px";
         d.style.top = -(((this._ch || 0) - this._wrap.clientHeight) / 2) + "px";
         d.style.width = (this._cw || 0) + "px"; d.style.height = (this._ch || 0) + "px";
         d.style.transform = "none";
-      }
     } else d.style.transform = `scale(${this._wrap.clientWidth / this._page.W})`;
     this._side.style.transform = `scale(${this._wrap.clientWidth / SIDE.ref})`;
   }
