@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.65.1";
+const CARD_VERSION = "1.66.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -560,16 +560,21 @@ const CSS = `${SIDE_CSS}
   @keyframes xpr{from{transform:scaleX(.05);opacity:.2}to{transform:none;opacity:1}}
   .xpanel .inbox{position:static;display:flex;flex-direction:column}
   .xpanel .setbtn{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);align-self:center;flex:none}
-  /* ortho / custom (1.65.0): the old ortho layout with the auto bar's cells: clock cell in the frame's upper left corner, family cell in the lower right,
-     floor and cut cells as a small group on the floor axes in the lower left (bottom edge = frame bottom) */
-  .dock.iso .tb{left:6px;right:auto;top:auto;width:auto;height:auto;padding:0;border:0;background:none;box-shadow:none;gap:6px;pointer-events:none;
-                bottom:calc((2.7 * var(--T) + 14px) * .7071 + 6px);transform-origin:0 100%;transform:skewY(35.264deg)}
-  .dock.iso .tb .end{flex:none}.dock.iso .tb .mid{display:none}
-  .dock.iso .hb{display:contents}
+  /* ortho / custom (1.66.0): the old ortho layout in the auto bar's style: flat polygons (not rectangles) in the frame's corners, drawn by _isoFit:
+     clock (upper left, lower right corner cut), floor / cut dock (lower left, slanted top edge, split in two taps), family (lower right, upper left corner cut) */
+  .dock.iso .isosvg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible;filter:drop-shadow(0 0 8px rgba(90,180,255,.5))}
+  .dock.iso .tb,.dock.iso .hb{display:contents}
+  .dock.iso .tb .mid,.dock.iso .hb .bridge:before{display:none}
+  .dock.iso .tb .end{position:absolute;flex:none;display:block}
+  .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 14px;display:flex;flex-direction:column;
+                           align-items:flex-start;justify-content:flex-start;text-align:left}
+  .dock.iso .tb .end > .cell.cut{align-items:flex-end;justify-content:flex-end;text-align:right;padding:0 14px 10px}
+  .dock.iso .tb .end > .cell.floor{padding:10px 14px}
+  .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
+  .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
   .dock.iso .hb .bridge{position:absolute;right:6px;top:6px;flex:none;width:auto;height:auto}
-  .dock.iso .hb .bridge:before{display:none}
-  .dock.iso .hb .hud{position:absolute;left:6px;top:6px;height:calc(var(--T) - 14px)}
-  .dock.iso .hb .fam{position:absolute;right:6px;bottom:6px}
+  .dock.iso .hb .hud{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:none;box-shadow:none}
+  .dock.iso .hb .fam{position:absolute}
   .dock.iso .xpanel{left:6px;right:auto;top:calc(var(--T) + 2px);width:min(70%,320px);border-radius:12px;border:2px solid #a8dcff;transform-origin:0 0}
   .xpanel .inbox{align-items:center}
   .xpanel .setbtn ha-icon{--mdc-icon-size:calc(var(--T) * .44)}
@@ -1588,7 +1593,7 @@ class GungorsFloorCard extends HTMLElement {
     const imgs = (this._config.family || []).map((f) => (f && typeof f === "object" ? f.image : f));
     const fam = imgs.some((x) => x) ? `<div class="fam">${imgs.slice(0, 3).map((im, i) => im
       ? `<div class="fc${this._famAct(i) ? " act" : ""}" data-fam="${i}"><img src="${im}" alt=""></div>` : "").join("")}</div>` : '<div class="fam"></div>';      // without portraits the cell is still there (empty), so the bridge stays centred
-    d.innerHTML = `<div class="tb">${cell("floor")}<div class="mid">${progs}</div>${cell("cut")}</div>
+    d.innerHTML = `${d.classList.contains("iso") ? '<svg class="isosvg"></svg>' : ""}<div class="tb">${cell("floor")}<div class="mid">${progs}</div>${cell("cut")}</div>
       <div class="hb"><div class="hud"><span class="clock"></span><span class="date"></span><span class="title"></span></div>
         <div class="bridge"><button class="xp" title="Menü"><ha-icon icon="mdi:chevron-down"></ha-icon></button></div>${fam}</div>
       <div class="xpanel${this._xp ? " open" : ""}">${gear}<div class="inbox"></div></div>
@@ -2228,8 +2233,46 @@ class GungorsFloorCard extends HTMLElement {
         d.style.top = -(((this._ch || 0) - this._wrap.clientHeight) / 2) + "px";
         d.style.width = (this._cw || 0) + "px"; d.style.height = (this._ch || 0) + "px";
         d.style.transform = "none";
+      if (d.classList.contains("iso")) this._isoFit(this._cw || 0, this._ch || 0);
     } else d.style.transform = `scale(${this._wrap.clientWidth / this._page.W})`;
     this._side.style.transform = `scale(${this._wrap.clientWidth / SIDE.ref})`;
+  }
+
+  // ortho / custom dock: flat polygons on the card's corners (W x H px): same slope everywhere (the floor edge slope, 0.707), left edges of clock and dock
+  // aligned, bottom edges of dock and family aligned
+  _isoFit(W, H) {
+    const d = this._dock, svg = d.querySelector(".isosvg");
+    if (!svg || !W || !H) return;
+    const s = (this._T || 56) / 52, k = Math.SQRT1_2, m = 6;
+    const cw = 150 * s, ch = 58 * s, cy = 26 * s, cd = (ch - cy) / k;
+    const dw = 200 * s, dh = 120 * s, a = 60 * s, top = H - m - dh, bot = H - m;
+    const P = (pts) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    const clock = [[m, m], [m + cw, m], [m + cw, m + cy], [m + cw - cd, m + ch], [m, m + ch]];
+    const fx = W - m - cw, fy = H - m - ch;
+    const fam = [[fx + cd, fy], [W - m, fy], [W - m, bot], [fx, bot], [fx, fy + cy]];
+    const outer = [[m, top], [m + a, top], [m + dw, top + (dw - a) * k], [m + dw, bot], [m, bot]];
+    const inner = [[m, top + 44 * s], [m + 46 * s, top + 44 * s], [m + dw - 52 * s, top + 44 * s + (dw - 98 * s) * k], [m + dw - 52 * s, bot], [m, bot]];
+    const xm = m + dw * 0.5, ym = top + (xm - m - a) * k;
+    const kat = [[m, top], [m + a, top], [xm, ym], [xm, bot], [m, bot]];
+    const cut = [[xm, ym], [m + dw, top + (dw - a) * k], [m + dw, bot], [xm, bot]];
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.innerHTML = `<defs><linearGradient id="gfi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
+      <g stroke="#a8dcff" stroke-width="3" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(clock)}"/><polygon points="${P(fam)}"/><polygon points="${P(outer)}"/></g>
+      <polygon points="${P(inner)}" fill="#051a40" stroke="rgba(168,220,255,.6)" stroke-width="2"/>
+      <line x1="${xm}" y1="${ym}" x2="${xm}" y2="${bot}" stroke="rgba(168,220,255,.8)" stroke-width="2"/>`;
+    const put = (el, x, y, w, h) => { el.style.left = x + "px"; el.style.top = y + "px"; el.style.width = w + "px"; el.style.height = h + "px"; };
+    const hud = d.querySelector(".hb .hud"), fm = d.querySelector(".hb .fam");
+    if (hud) put(hud, m, m, cw - cd * 0.5, ch);
+    if (fm) put(fm, fx + cd * 0.5, fy, cw - cd * 0.5, ch);
+    const tap = (id, poly) => {
+      const end = d.querySelector(`.tb .cell.${id}`)?.parentElement, cell = d.querySelector(`.tb .cell.${id}`);
+      if (!end) return;
+      const x0 = Math.min(...poly.map((q) => q[0])), y0 = Math.min(...poly.map((q) => q[1])), x1 = Math.max(...poly.map((q) => q[0])), y1 = Math.max(...poly.map((q) => q[1]));
+      put(end, x0, y0, x1 - x0, y1 - y0);
+      const c = poly.map(([x, y]) => `${(x - x0).toFixed(1)}px ${(y - y0).toFixed(1)}px`).join(",");
+      cell.style.webkitClipPath = cell.style.clipPath = `polygon(${c})`;
+    };
+    tap("floor", kat); tap("cut", cut);
   }
 
   _clock() {
