@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.66.0";
+const CARD_VERSION = "1.66.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -568,8 +568,9 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb .end{position:absolute;flex:none;display:block}
   .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 14px;display:flex;flex-direction:column;
                            align-items:flex-start;justify-content:flex-start;text-align:left}
-  .dock.iso .tb .end > .cell.cut{align-items:flex-end;justify-content:flex-end;text-align:right;padding:0 14px 10px}
-  .dock.iso .tb .end > .cell.floor{padding:10px 14px}
+  .dock.iso .tb .end > .cell{white-space:nowrap}
+  .dock.iso .tb .end > .cell.cut{align-items:flex-end;justify-content:flex-end;text-align:right;padding:0 8px 8px}
+  .dock.iso .tb .end > .cell.floor{padding:8px 8px}
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
   .dock.iso .hb .bridge{position:absolute;right:6px;top:6px;flex:none;width:auto;height:auto}
@@ -2252,14 +2253,15 @@ class GungorsFloorCard extends HTMLElement {
     const fam = [[fx + cd, fy], [W - m, fy], [W - m, bot], [fx, bot], [fx, fy + cy]];
     const outer = [[m, top], [m + a, top], [m + dw, top + (dw - a) * k], [m + dw, bot], [m, bot]];
     const inner = [[m, top + 44 * s], [m + 46 * s, top + 44 * s], [m + dw - 52 * s, top + 44 * s + (dw - 98 * s) * k], [m + dw - 52 * s, bot], [m, bot]];
-    const xm = m + dw * 0.5, ym = top + (xm - m - a) * k;
-    const kat = [[m, top], [m + a, top], [xm, ym], [xm, bot], [m, bot]];
-    const cut = [[xm, ym], [m + dw, top + (dw - a) * k], [m + dw, bot], [xm, bot]];
+    // the two taps are the band's ends: KAT the upper left end (right edge slanted), ÖN KESİK the lower right end (top edge on the band's slope)
+    const hk = 50 * s, wc = 80 * s, ye = (x) => top + (x - m - a) * k;
+    const kat = [[m, top], [m + a, top], [m + a - hk * 0.33, top + hk], [m, top + hk]];
+    const cut = [[m + dw - wc, ye(m + dw - wc)], [m + dw, ye(m + dw)], [m + dw, bot], [m + dw - wc, bot]];
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.innerHTML = `<defs><linearGradient id="gfi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
       <g stroke="#a8dcff" stroke-width="3" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(clock)}"/><polygon points="${P(fam)}"/><polygon points="${P(outer)}"/></g>
       <polygon points="${P(inner)}" fill="#051a40" stroke="rgba(168,220,255,.6)" stroke-width="2"/>
-      <line x1="${xm}" y1="${ym}" x2="${xm}" y2="${bot}" stroke="rgba(168,220,255,.8)" stroke-width="2"/>`;
+      <g fill="none" stroke="rgba(168,220,255,.8)" stroke-width="2" stroke-linejoin="round"><polygon points="${P(kat)}"/><polygon points="${P(cut)}"/></g>`;
     const put = (el, x, y, w, h) => { el.style.left = x + "px"; el.style.top = y + "px"; el.style.width = w + "px"; el.style.height = h + "px"; };
     const hud = d.querySelector(".hb .hud"), fm = d.querySelector(".hb .fam");
     if (hud) put(hud, m, m, cw - cd * 0.5, ch);
