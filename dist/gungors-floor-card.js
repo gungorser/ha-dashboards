@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.67.6";
+const CARD_VERSION = "1.67.7";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -2269,10 +2269,12 @@ class GungorsFloorCard extends HTMLElement {
     const bar = [[m, top], [m + a, top], [xr, upper(xr)], [xr, bot], [xl, bot], [xl, lower(xl)], [xa, top + hk], [m, top + hk]];
     const inner = [[m, top + hk], [xa, top + hk], [xl, lower(xl)], [xl, bot], [m, bot]];       // starts exactly where the bar ends (same edge)
     // inner buttons: the end pieces inset by 7 px (convex quads), like the auto bar's buttons inside the bar
-    const inset = (poly, dd) => { const n = poly.length, ar = poly.reduce((t, [x, y], q) => t + x * poly[(q + 1) % n][1] - poly[(q + 1) % n][0] * y, 0), sg = ar > 0 ? 1 : -1;
-      const ln = poly.map(([x1, y1], q) => { const [x2, y2] = poly[(q + 1) % n], dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy); return [x1 - dy / L * sg * dd, y1 + dx / L * sg * dd, dx, dy]; });
+    const inset = (poly, dd) => { const D = Array.isArray(dd) ? dd : poly.map(() => dd); return inset1(poly, D); };
+    const inset1 = (poly, D) => { const n = poly.length, ar = poly.reduce((t, [x, y], q) => t + x * poly[(q + 1) % n][1] - poly[(q + 1) % n][0] * y, 0), sg = ar > 0 ? 1 : -1;
+      const ln = poly.map(([x1, y1], q) => { const [x2, y2] = poly[(q + 1) % n], dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy); return [x1 - dy / L * sg * D[q], y1 + dx / L * sg * D[q], dx, dy]; });
       return ln.map((l, q) => { const pl = ln[(q + n - 1) % n], den = pl[2] * l[3] - pl[3] * l[2], t = ((l[0] - pl[0]) * l[3] - (l[1] - pl[1]) * l[2]) / den; return [pl[0] + pl[2] * t, pl[1] + pl[3] * t]; }); };
-    const katB = inset(kat, 7 * s), boxB = inset(box, 7 * s);
+    // the top edge of both inner buttons runs right under the panel's own top border (up to its corners); the other sides keep the 7 px inset
+    const katB = inset(kat, [3 * s, 7 * s, 7 * s, 7 * s]), boxB = inset(box, [3 * s, 7 * s, 7 * s, 7 * s]);
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.innerHTML = `<defs><linearGradient id="gfi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
       <polygon points="${P(inner)}" fill="#051a40" stroke="#a8dcff" stroke-width="3" stroke-linejoin="round"/>
