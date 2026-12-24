@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.67.1";
+const CARD_VERSION = "1.67.2";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -571,8 +571,9 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 14px;display:flex;flex-direction:column;
                            align-items:flex-start;justify-content:flex-start;text-align:left}
   .dock.iso .tb .end > .cell{white-space:nowrap}
-  .dock.iso .tb .end > .cell.cut{align-items:center;justify-content:flex-end;text-align:center;padding:0 2px 8px;font-size:10px}
-  .dock.iso .tb .end > .cell.floor{padding:8px 8px}
+  .dock.iso .tb .end > .cell.cut{align-items:center;justify-content:center;text-align:center;padding:0 2px;font-size:10px}
+  .dock.iso .tb .end > .cell ha-icon{--mdc-icon-size:22px;margin:0 0 2px}
+  .dock.iso .tb .end > .cell.floor{align-items:center;justify-content:center;padding:0 10px 0 2px}
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
   .dock.iso .hb .bridge{position:absolute;flex:none;width:auto;height:auto}
@@ -2248,7 +2249,7 @@ class GungorsFloorCard extends HTMLElement {
     const d = this._dock, svg = d.querySelector(".isosvg");
     if (!svg || !W || !H) return;
     const s = (this._T || 56) / 52, k = Math.SQRT1_2, m = 6;
-    const cw = 150 * s, ch = 58 * s, a = 75 * s, hk = 52 * s, kt = 0.42, kface = 0.404;
+    const cw = 150 * s, ch = 58 * s, a = 75 * s, hk = 58 * s, kt = 0.36, kface = 0.404;
     const bot = H - m, fx = W - m - cw;
     const dw = Math.min(235 * s, fx - 2 * m - 6), xr = m + dw;
     const top = bot - ((xr - m - a) * k + ch), xa = m + a - kface * hk;
@@ -2260,13 +2261,19 @@ class GungorsFloorCard extends HTMLElement {
     const frise = 26 * s, frun = frise / k, fl = bot - ch, ft = fl - frise;
     const fam = [[fx, bot], [fx, fl], [fx + frun, ft], [W - m, ft], [W - m, bot]];
     const kat = [[m, top], [m + a, top], [xa, top + hk], [m, top + hk]];
-    const band = [[m + a, top], [xr, upper(xr)], [xl, lower(xl)], [xa, top + hk]];
     const box = [[xl, lower(xl)], [xr, upper(xr)], [xr, bot], [xl, bot]];
-    const inner = [[m, top + hk + 9 * s], [xa + 2, top + hk + 9 * s], [xl, lower(xl)], [xl, bot], [m, bot]];
+    const bar = [[m, top], [m + a, top], [xr, upper(xr)], [xr, bot], [xl, bot], [xl, lower(xl)], [xa, top + hk], [m, top + hk]];
+    const inner = [[m, top + hk], [xa, top + hk], [xl, lower(xl)], [xl, bot], [m, bot]];       // starts exactly where the bar ends (same edge)
+    // inner buttons: the end pieces inset by 7 px (convex quads), like the auto bar's buttons inside the bar
+    const inset = (poly, dd) => { const n = poly.length, ar = poly.reduce((t, [x, y], q) => t + x * poly[(q + 1) % n][1] - poly[(q + 1) % n][0] * y, 0), sg = ar > 0 ? 1 : -1;
+      const ln = poly.map(([x1, y1], q) => { const [x2, y2] = poly[(q + 1) % n], dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy); return [x1 - dy / L * sg * dd, y1 + dx / L * sg * dd, dx, dy]; });
+      return ln.map((l, q) => { const pl = ln[(q + n - 1) % n], den = pl[2] * l[3] - pl[3] * l[2], t = ((l[0] - pl[0]) * l[3] - (l[1] - pl[1]) * l[2]) / den; return [pl[0] + pl[2] * t, pl[1] + pl[3] * t]; }); };
+    const katB = inset(kat, 7 * s), boxB = inset(box, 7 * s);
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.innerHTML = `<defs><linearGradient id="gfi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
-      <polygon points="${P(inner)}" fill="#051a40" stroke="rgba(168,220,255,.6)" stroke-width="2"/>
-      <g stroke="#a8dcff" stroke-width="3" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(clock)}"/><polygon points="${P(fam)}"/><polygon points="${P(kat)}"/><polygon points="${P(band)}"/><polygon points="${P(box)}"/></g>`;
+      <polygon points="${P(inner)}" fill="#051a40" stroke="#a8dcff" stroke-width="3" stroke-linejoin="round"/>
+      <g stroke="#a8dcff" stroke-width="3" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(clock)}"/><polygon points="${P(fam)}"/><polygon points="${P(bar)}"/></g>
+      <g stroke="#a8dcff" stroke-width="2" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(katB)}"/><polygon points="${P(boxB)}"/></g>`;
     const put = (el, x, y, w, h) => { el.style.left = x + "px"; el.style.top = y + "px"; el.style.width = w + "px"; el.style.height = h + "px"; };
     const hud = d.querySelector(".hb .hud"), fm = d.querySelector(".hb .fam");
     if (hud) put(hud, m, m, rx - m - crun * 0.35, ch);
@@ -2279,7 +2286,7 @@ class GungorsFloorCard extends HTMLElement {
       const c = poly.map(([x, y]) => `${(x - x0).toFixed(1)}px ${(y - y0).toFixed(1)}px`).join(",");
       cell.style.webkitClipPath = cell.style.clipPath = `polygon(${c})`;
     };
-    tap("floor", kat); tap("cut", box);
+    tap("floor", katB); tap("cut", boxB);
     // the dark cell under the band is the expansion area: its button in the lower left corner, the panel (settings, inbox) inside the cell above it
     const br = d.querySelector(".hb .bridge"), xp = d.querySelector(".xpanel"), bw = (this._T || 56) - 14;
     if (br) { br.style.left = (m + 6 * s) + "px"; br.style.top = (bot - 6 * s - bw) + "px"; }
