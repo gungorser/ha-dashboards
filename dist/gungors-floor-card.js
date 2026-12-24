@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.66.1";
+const CARD_VERSION = "1.66.2";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -2246,7 +2246,7 @@ class GungorsFloorCard extends HTMLElement {
     if (!svg || !W || !H) return;
     const s = (this._T || 56) / 52, k = Math.SQRT1_2, m = 6;
     const cw = 150 * s, ch = 58 * s, cy = 26 * s, cd = (ch - cy) / k;
-    const dw = 200 * s, dh = 120 * s, a = 60 * s, top = H - m - dh, bot = H - m;
+    const dw = 200 * s, a = cw / 2, dh = (dw - a) * k + ch, top = H - m - dh, bot = H - m;     // the flat top ends under the clock's centre; the lower right end is as tall as the family cell
     const P = (pts) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
     const clock = [[m, m], [m + cw, m], [m + cw, m + cy], [m + cw - cd, m + ch], [m, m + ch]];
     const fx = W - m - cw, fy = H - m - ch;
@@ -2254,7 +2254,7 @@ class GungorsFloorCard extends HTMLElement {
     const outer = [[m, top], [m + a, top], [m + dw, top + (dw - a) * k], [m + dw, bot], [m, bot]];
     const inner = [[m, top + 44 * s], [m + 46 * s, top + 44 * s], [m + dw - 52 * s, top + 44 * s + (dw - 98 * s) * k], [m + dw - 52 * s, bot], [m, bot]];
     // the two taps are the band's ends: KAT the upper left end (right edge slanted), ÖN KESİK the lower right end (top edge on the band's slope)
-    const hk = 50 * s, wc = 80 * s, ye = (x) => top + (x - m - a) * k;
+    const hk = 56 * s, wc = 80 * s, ye = (x) => top + (x - m - a) * k;
     const kat = [[m, top], [m + a, top], [m + a - hk * 0.33, top + hk], [m, top + hk]];
     const cut = [[m + dw - wc, ye(m + dw - wc)], [m + dw, ye(m + dw)], [m + dw, bot], [m + dw - wc, bot]];
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -2264,7 +2264,7 @@ class GungorsFloorCard extends HTMLElement {
       <g fill="none" stroke="rgba(168,220,255,.8)" stroke-width="2" stroke-linejoin="round"><polygon points="${P(kat)}"/><polygon points="${P(cut)}"/></g>`;
     const put = (el, x, y, w, h) => { el.style.left = x + "px"; el.style.top = y + "px"; el.style.width = w + "px"; el.style.height = h + "px"; };
     const hud = d.querySelector(".hb .hud"), fm = d.querySelector(".hb .fam");
-    if (hud) put(hud, m, m, cw - cd * 0.5, ch);
+    if (hud) put(hud, m, m, cw, ch);
     if (fm) put(fm, fx + cd * 0.5, fy, cw - cd * 0.5, ch);
     const tap = (id, poly) => {
       const end = d.querySelector(`.tb .cell.${id}`)?.parentElement, cell = d.querySelector(`.tb .cell.${id}`);
