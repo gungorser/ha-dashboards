@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.65.0";
+const CARD_VERSION = "1.65.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -565,8 +565,8 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb{left:6px;right:auto;top:auto;width:auto;height:auto;padding:0;border:0;background:none;box-shadow:none;gap:6px;pointer-events:none;
                 bottom:calc((2.7 * var(--T) + 14px) * .7071 + 6px);transform-origin:0 100%;transform:skewY(35.264deg)}
   .dock.iso .tb .end{flex:none}.dock.iso .tb .mid{display:none}
-  .dock.iso .hb{position:static;background:none;box-shadow:none;border:0;height:0;padding:0}
-  .dock.iso .hb .bridge{position:absolute;left:calc(6px + var(--T) * 2.2);top:6px;flex:none;width:auto;height:auto}
+  .dock.iso .hb{display:contents}
+  .dock.iso .hb .bridge{position:absolute;right:6px;top:6px;flex:none;width:auto;height:auto}
   .dock.iso .hb .bridge:before{display:none}
   .dock.iso .hb .hud{position:absolute;left:6px;top:6px;height:calc(var(--T) - 14px)}
   .dock.iso .hb .fam{position:absolute;right:6px;bottom:6px}
