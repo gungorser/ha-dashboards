@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.67.5";
+const CARD_VERSION = "1.67.6";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -578,7 +578,8 @@ const CSS = `${SIDE_CSS}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
   .dock.iso .flys.c{left:calc(100% + 8px);bottom:0;flex-direction:row}
   .dock.iso .flys .cell{white-space:nowrap;flex:none;padding:0 4px}
-  .dock.iso .flys.c .cell{width:var(--isow,70px);min-width:0;font-size:8px;padding:0;letter-spacing:0}
+  .dock.iso .flys.f .cell{width:var(--isowf,70px);min-width:0}
+  .dock.iso .flys.c .cell{height:var(--isoh,38px);width:var(--isow,70px);min-width:0;font-size:8px;padding:0;letter-spacing:0}
   .dock.iso .hb .bridge{position:absolute;flex:none;width:auto;height:auto}
   .dock.iso .hb .hud{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:none;box-shadow:none}
   .dock.iso .hb .fam{position:absolute}
@@ -2290,6 +2291,10 @@ class GungorsFloorCard extends HTMLElement {
       cell.style.webkitClipPath = cell.style.clipPath = `polygon(${c})`;
     };
     tap("floor", katB); tap("cut", boxB);
+    const bb = (poly) => ({ x0: Math.min(...poly.map((q) => q[0])), x1: Math.max(...poly.map((q) => q[0])), y0: Math.min(...poly.map((q) => q[1])), y1: Math.max(...poly.map((q) => q[1])) });
+    const kb = bb(katB), cb = bb(boxB);
+    d.style.setProperty("--isowf", (kb.x1 - kb.x0) + "px");      // the floor options are as wide as, and left-aligned with, the KAT inner button
+    d.style.setProperty("--isoh", (cb.y1 - cb.y0) + "px");       // the cut options are as tall as, and bottom-aligned with, the ÖN KESİK inner button
     d.style.setProperty("--isow", Math.max(40, Math.min(70 * s, (W - xr - 8 - m - 12) / 3)) + "px");      // the cut options (a row to the right) always fit the card
     // the dark cell under the band is the expansion area: its button in the lower left corner, the panel (settings, inbox) inside the cell above it
     const br = d.querySelector(".hb .bridge"), xp = d.querySelector(".xpanel"), bw = (this._T || 56) - 14;
