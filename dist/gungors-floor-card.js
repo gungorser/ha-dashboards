@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.64.0";
+const CARD_VERSION = "1.64.1";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -2215,7 +2215,7 @@ class GungorsFloorCard extends HTMLElement {
       d.style.setProperty("--T", (this._T || 56) + "px");
       if (d.classList.contains("iso")) {
         const T = this._T || 56, cw = this._cw || 0, ch = this._ch || 0, k = Math.SQRT1_2;
-        const Wd = Math.max(220, Math.min(cw * 0.55, ch * 0.55 / k, 480)), Hd = 2 * T + 60;
+        const need = 2 * (3 * T - 30) + T + 24, Wd = Math.min(cw - 12, Math.max(need, Math.min(cw * 0.55, ch * 0.55 / k, 480))), Hd = 2 * T + 60;     // wide enough for the clock cell, the button and the family cell
         d.style.width = Wd + "px"; d.style.height = Hd + "px";
         d.style.left = "6px"; d.style.top = Math.max(0, ch - Hd - Wd * k - 10) + "px";
         d.style.transformOrigin = "0 0"; d.style.transform = "skewY(35.264deg)";
