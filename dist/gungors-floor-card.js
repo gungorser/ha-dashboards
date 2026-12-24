@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.67.3";
+const CARD_VERSION = "1.67.4";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -577,7 +577,8 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
   .dock.iso .flys.c{left:calc(100% + 8px);bottom:0;flex-direction:row}
-  .dock.iso .flys .cell{white-space:nowrap;flex:none;padding:0 6px}
+  .dock.iso .flys .cell{white-space:nowrap;flex:none;padding:0 4px}
+  .dock.iso .flys.c .cell{width:var(--isow,70px);min-width:0;font-size:9px}
   .dock.iso .hb .bridge{position:absolute;flex:none;width:auto;height:auto}
   .dock.iso .hb .hud{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:none;box-shadow:none}
   .dock.iso .hb .fam{position:absolute}
@@ -2289,6 +2290,7 @@ class GungorsFloorCard extends HTMLElement {
       cell.style.webkitClipPath = cell.style.clipPath = `polygon(${c})`;
     };
     tap("floor", katB); tap("cut", boxB);
+    d.style.setProperty("--isow", Math.max(40, Math.min(70 * s, (W - xr - 8 - m - 12) / 3)) + "px");      // the cut options (a row to the right) always fit the card
     // the dark cell under the band is the expansion area: its button in the lower left corner, the panel (settings, inbox) inside the cell above it
     const br = d.querySelector(".hb .bridge"), xp = d.querySelector(".xpanel"), bw = (this._T || 56) - 14;
     if (br) { br.style.left = (m + 6 * s) + "px"; br.style.top = (bot - 6 * s - bw) + "px"; }
