@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.67.8";
+const CARD_VERSION = "1.67.9";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -573,6 +573,8 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb .end > .cell{white-space:nowrap}
   .dock.iso .tb .end > .cell.cut{align-items:center;justify-content:center;text-align:center;padding:0 1px;font-size:9px;letter-spacing:0}
   .dock.iso .tb .end > .cell ha-icon{--mdc-icon-size:22px;margin:0 0 2px}
+  .dock.iso .tb .end > .cell.cut > span{display:none}
+  .dock.iso .tb .end > .cell.cut ha-icon{--mdc-icon-size:26px;margin:0 0 4px}     /* the icon alone says the cut mode; nudged up out of the slanted top edge's clip */
   .dock.iso .tb .end > .cell.floor{align-items:center;justify-content:center;padding:0 10px 0 2px}
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
