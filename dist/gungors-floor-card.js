@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.67.10";
+const CARD_VERSION = "1.67.11";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -568,14 +568,12 @@ const CSS = `${SIDE_CSS}
   .dock.iso .hb .bridge:before{display:none}
   .dock.iso .tb .mid .btn{position:absolute;flex:none}
   .dock.iso .tb .end{position:absolute;flex:none;display:block}
-  .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 14px;display:flex;flex-direction:column;
-                           align-items:flex-start;justify-content:flex-start;text-align:left}
+  .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;display:flex;flex-direction:column;
+                           align-items:center;justify-content:center;text-align:center}      /* padding: _isoFit */
   .dock.iso .tb .end > .cell{white-space:nowrap}
-  .dock.iso .tb .end > .cell.cut{align-items:center;justify-content:center;text-align:center;padding:0 1px;font-size:9px;letter-spacing:0}
-  .dock.iso .tb .end > .cell ha-icon{--mdc-icon-size:22px;margin:0 0 2px}
+  .dock.iso .tb .end > .cell ha-icon{margin:0 0 1px}
   .dock.iso .tb .end > .cell.cut > span{display:none}
-  .dock.iso .tb .end > .cell.cut ha-icon{--mdc-icon-size:22px;margin:0}     /* the icon alone says the cut mode */
-  .dock.iso .tb .end > .cell.floor{align-items:center;justify-content:center;padding:0 10px 0 2px}
+  .dock.iso .tb .end > .cell.cut ha-icon{margin:0}     /* the icon alone says the cut mode */
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
   .dock.iso .flys.c{left:calc(100% + 8px);bottom:0;flex-direction:row}
@@ -585,6 +583,7 @@ const CSS = `${SIDE_CSS}
   .dock.iso .hb .bridge{position:absolute;flex:none;width:auto;height:auto}
   .dock.iso .hb .hud{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:none;box-shadow:none}
   .dock.iso .hb .fam{position:absolute}
+  .dock.iso .hb .hud,.dock.iso .hb .fam{min-width:0}      /* _isoFit sets the size: the bar's own minimum would push the content off centre */
   .dock.iso .xpanel{flex-direction:row;align-items:flex-start;justify-content:flex-start;gap:8px;padding:0;border:0;background:none;box-shadow:none;border-radius:0;animation:none;overflow:auto;transform:none}
   .xpanel .inbox{align-items:center}
   .xpanel .setbtn ha-icon{--mdc-icon-size:calc(var(--T) * .44)}
@@ -2250,26 +2249,28 @@ class GungorsFloorCard extends HTMLElement {
 
   // ortho / custom dock (1.67.0): flat polygons on the card's corners (W x H px), one slope (the floor edge, 0.707) for every slanted edge:
   // clock (upper left, its flat bottom edge ends where the dock's flat top ends), dock = KAT end + band (program buttons) + ÖN KESİK end box,
-  // family (lower right, its left edge rises to the level of the ÖN KESİK box top, then slants up)
+  // family (lower right, its left edge rises to the level of the ÖN KESİK box top, then slants up).
+  // The dock is one bar bent twice: outside its border it is --T thick everywhere (KAT end, band, ÖN KESİK end), as the auto bar, and
+  // each bend is cut on its bisector. What a cell holds is centred on the cell's own shape (its centroid), not on the box around it
   _isoFit(W, H) {
     const d = this._dock, svg = d.querySelector(".isosvg");
     if (!svg || !W || !H) return;
     const s = (this._T || 56) / 52, k = Math.tan(Math.PI / 6), m = 6;      // every slanted edge of the bent panel: 30 degrees
-    const cw = 150 * s, ch = 58 * s, a = 75 * s, hk = 58 * s, kt = 0.36, kface = 0.404;
+    const line = 3, t = (this._T || 56) - line;      // border width; the bar's thickness between the middles of its two borders
+    const cw = 150 * s, ch = 58 * s, a = 75 * s;
     const bot = H - m, fx = W - m - cw;
     const dw = Math.min(235 * s, fx - 2 * m - 6), xr = m + dw;
-    const top = bot - ((xr - m - a) * k + ch), xa = m + a - kface * hk;
-    const upper = (x) => top + (x - m - a) * k, lower = (x) => top + hk + (x - xa) * k;
-    const xl = (kt * xr - (top + hk - xa * k - upper(xr))) / (k + kt);
+    const top = bot - ((xr - m - a) * k + ch), xa = m + a - t * Math.tan(Math.PI / 12), xl = xr - t;      // inner corners of the two bends
+    const upper = (x) => top + (x - m - a) * k, lower = (x) => top + t + (x - xa) * k;
     const P = (pts) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
     const ax = m + a, crise = 32 * s, crun = crise / k, rx = ax + crun;
     const clock = [[m, m], [rx, m], [rx, m + ch - crise], [ax, m + ch], [m, m + ch]];
     const frise = 26 * s, frun = frise / k, fl = bot - ch, ft = fl - frise;
     const fam = [[fx, bot], [fx, fl], [fx + frun, ft], [W - m, ft], [W - m, bot]];
-    const kat = [[m, top], [m + a, top], [xa, top + hk], [m, top + hk]];
+    const kat = [[m, top], [m + a, top], [xa, top + t], [m, top + t]];
     const box = [[xl, lower(xl)], [xr, upper(xr)], [xr, bot], [xl, bot]];
-    const bar = [[m, top], [m + a, top], [xr, upper(xr)], [xr, bot], [xl, bot], [xl, lower(xl)], [xa, top + hk], [m, top + hk]];
-    const inner = [[m, top + hk], [xa, top + hk], [xl, lower(xl)], [xl, bot], [m, bot]];       // starts exactly where the bar ends (same edge)
+    const bar = [[m, top], [m + a, top], [xr, upper(xr)], [xr, bot], [xl, bot], [xl, lower(xl)], [xa, top + t], [m, top + t]];
+    const inner = [[m, top + t], [xa, top + t], [xl, lower(xl)], [xl, bot], [m, bot]];       // starts exactly where the bar ends (same edge)
     // inner buttons: the end pieces inset by 7 px (convex quads), like the auto bar's buttons inside the bar
     const inset = (poly, dd) => { const D = Array.isArray(dd) ? dd : poly.map(() => dd); return inset1(poly, D); };
     const inset1 = (poly, D) => { const n = poly.length, ar = poly.reduce((t, [x, y], q) => t + x * poly[(q + 1) % n][1] - poly[(q + 1) % n][0] * y, 0), sg = ar > 0 ? 1 : -1;
@@ -2279,13 +2280,17 @@ class GungorsFloorCard extends HTMLElement {
     const katB = inset(kat, [7 * s, 3 * s, 7 * s, 7 * s]), boxB = inset(box, [3 * s, 7 * s, 7 * s, 7 * s]);
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.innerHTML = `<defs><linearGradient id="gfi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
-      <polygon points="${P(inner)}" fill="#051a40" stroke="#a8dcff" stroke-width="3" stroke-linejoin="round"/>
-      <g stroke="#a8dcff" stroke-width="3" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(clock)}"/><polygon points="${P(fam)}"/><polygon points="${P(bar)}"/></g>
+      <polygon points="${P(inner)}" fill="#051a40" stroke="#a8dcff" stroke-width="${line}" stroke-linejoin="round"/>
+      <g stroke="#a8dcff" stroke-width="${line}" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(clock)}"/><polygon points="${P(fam)}"/><polygon points="${P(bar)}"/></g>
       <g stroke="#a8dcff" stroke-width="2" stroke-linejoin="round" fill="url(#gfi)"><polygon points="${P(katB)}"/><polygon points="${P(boxB)}"/></g>`;
     const put = (el, x, y, w, h) => { el.style.left = x + "px"; el.style.top = y + "px"; el.style.width = w + "px"; el.style.height = h + "px"; };
     const hud = d.querySelector(".hb .hud"), fm = d.querySelector(".hb .fam");
-    if (hud) put(hud, m, m, rx - m - crun * 0.35, ch);
-    if (fm) put(fm, fx + frun * 0.5, ft + frise * 0.35, cw - frun * 0.5, ch + frise * 0.65);
+    const centroid = (poly) => { let A = 0, X = 0, Y = 0;
+      poly.forEach(([x1, y1], q) => { const [x2, y2] = poly[(q + 1) % poly.length], c = x1 * y2 - x2 * y1; A += c; X += (x1 + x2) * c; Y += (y1 + y2) * c; });
+      return [X / (3 * A), Y / (3 * A)]; };
+    const putMid = (el, poly, w, h) => { const [cx, cy] = centroid(poly); put(el, cx - w / 2, cy - h / 2, w, h); };
+    if (hud) putMid(hud, clock, ax - m, ch);
+    if (fm) putMid(fm, fam, cw - 2 * line, ch);
     const tap = (id, poly) => {
       const cell = d.querySelector(`.tb .cell.${id}`), end = cell && cell.parentElement;
       if (!end) return;
@@ -2293,7 +2298,8 @@ class GungorsFloorCard extends HTMLElement {
       put(end, x0, y0, x1 - x0, y1 - y0);
       const c = poly.map(([x, y]) => `${(x - x0).toFixed(1)}px ${(y - y0).toFixed(1)}px`).join(",");
       cell.style.webkitClipPath = cell.style.clipPath = `polygon(${c})`;
-      if (id === "cut") { const rise = poly[0][1] - poly[1][1]; cell.style.paddingTop = Math.max(0, rise / 2) + "px"; }      // centre the icon in the part under the slanted top edge, so it is not clipped
+      const [cx, cy] = centroid(poly), px = 2 * cx - x0 - x1, py = 2 * cy - y0 - y1;      // padding on the wider side moves the content's middle to the shape's centroid
+      cell.style.padding = [Math.max(0, py), Math.max(0, -px), Math.max(0, -py), Math.max(0, px)].map((v) => v.toFixed(1) + "px").join(" ");
     };
     tap("floor", katB); tap("cut", boxB);
     const bb = (poly) => ({ x0: Math.min(...poly.map((q) => q[0])), x1: Math.max(...poly.map((q) => q[0])), y0: Math.min(...poly.map((q) => q[1])), y1: Math.max(...poly.map((q) => q[1])) });
@@ -2304,12 +2310,14 @@ class GungorsFloorCard extends HTMLElement {
     // the dark cell under the band is the expansion area: its button in the lower left corner, the panel (settings, inbox) inside the cell above it
     const br = d.querySelector(".hb .bridge"), xp = d.querySelector(".xpanel"), bw = (this._T || 56) - 14;
     if (br) { br.style.left = (m + 6 * s) + "px"; br.style.top = (bot - 6 * s - bw) + "px"; }
-    if (xp) { const y0 = top + hk + 14 * s; put(xp, m + 8 * s, y0, xa + 70 * s - m, Math.max(20, bot - 6 * s - bw - 6 * s - y0)); xp.style.right = "auto"; xp.style.bottom = "auto"; }
-    // the program buttons sit on the band's centre line, between the two ends
+    if (xp) { const y0 = top + t + 14 * s; put(xp, m + 8 * s, y0, xa + 70 * s - m, Math.max(20, bot - 6 * s - bw - 6 * s - y0)); xp.style.right = "auto"; xp.style.bottom = "auto"; }
+    // the program buttons share the band's centre line evenly, from the middle of one bend to the middle of the other, and shrink when they would touch
     const bs = d.querySelectorAll(".tb .mid .btn");
     if (bs.length) {
-      const D = 32 * s, xs = xa + 14 * s, xe = xl - 4 * s, step = (xe - xs) / bs.length;
-      bs.forEach((b, i) => { const cx = xs + (i + 0.5) * step; b.style.width = b.style.height = D + "px"; b.style.left = (cx - D / 2) + "px"; b.style.top = ((upper(cx) + lower(cx)) / 2 - D / 2) + "px"; });
+      const p = [(ax + xa) / 2, top + t / 2], q = [(xr + xl) / 2, (upper(xr) + lower(xl)) / 2], n = bs.length;
+      const D = Math.min(32 * s, Math.hypot(q[0] - p[0], q[1] - p[1]) / n - 4);
+      bs.forEach((b, i) => { const f = (i + 0.5) / n; put(b, p[0] + (q[0] - p[0]) * f - D / 2, p[1] + (q[1] - p[1]) * f - D / 2, D, D);
+        b.firstElementChild.style.setProperty("--mdc-icon-size", D * 0.7 + "px"); });
     }
   }
 
