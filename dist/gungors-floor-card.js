@@ -84,13 +84,13 @@
  * Vacuum: the vacuum mode of the dock (the robot-vacuum button) shows the robot vacuums of the floor shown (page
  * type vacuum, in the order of `entities`), one at a time (each press goes on to the next): state, status, battery,
  * suction and the last cleaned area; a tap / hold on the screen runs the vacuum's tap_action / hold_action,
- * hovered it glows with the vacuum and its link line on the page (as in the camera mode). The floor's vacuum map
- * is shown only in this mode.
+ * hovered it glows with the vacuum and its link line on the page (as in the camera mode).
  * Vacuum map: per floor `vacuum_map` (YAML), the map camera of a robot vacuum (Dreame / Xiaomi, e.g.
  * camera.xiaomi_robot_vacuum_x20_map). The card sends its picture to the page ({gf: "vacuum", src: the camera's
  * entity_picture, calib: its calibration_points, trim: the no-go zones in robot mm}), again whenever the map
  * changes; the page lays it on the floor under the furniture and walls, at `vacuum_opacity` (0-1, optional). Trimmed: the map's rooms named
  * "No go ..." (their x0 y0 x1 y1 box) and its no_go_areas. Unavailable: {gf: "vacuum", src: null}.
+ * It shows while the floor's robot works; its button in the view menu shows or hides it until the robot next starts or ends.
  *
  * Qibla: in the sun mode of the dock the card asks the page for its qibla compass ({gf: "compass", value:
  * true}; false in the other modes), drawn by the page bottom right.
@@ -121,8 +121,11 @@
  * Channel up / down (page up / down): the next floor. Nothing shows until a key is pressed; a touch or click
  * drops it. Keys in a text field or a Home Assistant dialog (more-info) are left to it.
  *
- * Wall cut: the cut button of the dock goes on to the next cut the floor has (none -> front -> all; the
- * page's "ready" lists them) and sends it to the page ({gf: "cut", mode}); the page shows that cut's
+ * View menu (1.69.0): the button at the dock's end opens what changes how the house looks, one button per view (_views): the
+ * wall cut, which opens its cuts across, and on a floor with a `vacuum_map` the robot's map, which goes on and off (purple while
+ * on, with a dot on the menu's button). A floor with the wall cut alone opens the cuts at once. A new view is one more entry of _views.
+ *
+ * Wall cut: the cuts of the floor (none, front, all; the page's "ready" lists them). A press sends it to the page ({gf: "cut", mode}); the page shows that cut's
  * render of every floor (the plain one where a floor has none). The choice is kept in this browser
  * (localStorage); YAML `cut` is the first one. The lighting is the same in every cut.
  *
@@ -219,7 +222,8 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.68.0";
+const VACUUM_WORKS = ["cleaning", "returning", "paused"];
+const CARD_VERSION = "1.69.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -240,6 +244,7 @@ const DOCK_MODES = [
 // wall cut (the page's renders): icon and title of each
 const CUTS = ["none", "front", "all"];
 const CUT_ICON = { none: "mdi:wall", front: "mdi:box-cutter", all: "mdi:floor-plan" };
+const VIEW_ICON = "mdi:layers-outline";          // the view menu's button
 const CUT_TITLE = { none: "walls: no cut", front: "walls: front cut", all: "walls: all cut" };
 // the remote's colour keys (KeyboardEvent.key; keyCode on TV browsers that give no key name)
 const COLOUR_KEYS = { ColorF0Red: "red", ColorF1Green: "green", ColorF2Yellow: "yellow", ColorF3Blue: "blue" };
@@ -256,7 +261,6 @@ const LAYOUTS = {
 const LAYOUT_ALIAS = { auto: "auto", ortho: "ortho", custom: "custom", yatay: "auto", dikey: "auto", wide: "auto", horizontal: "auto", tall: "auto", vertical: "auto" };
 const LAYOUT_LABEL = [["auto", "Otomatik"], ["ortho", "Ortho"], ["custom", "Özel (parmakla döner)"]];
 const MODE_VIEW = { auto: { top: true, lock: true, diag: false, rotate: false }, ortho: { top: false, lock: false, diag: true, rotate: false }, custom: { top: false, lock: false, diag: true, rotate: true } };
-const DOCK_KEYS = ["screen", "cut", "floor"];     // the floor's program buttons come between cut and floor (_dockKeys)
 const CUT_KEY = "gungors-floor-card.cut";
 const savedCut = () => { try { return localStorage.getItem(CUT_KEY); } catch (e) { return null; } };
 // position of a page-only cover (entity none + slider: true), kept per browser
@@ -511,17 +515,25 @@ const CSS = `${SIDE_CSS}
   .dock.bar .cell{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);border:2px solid #a8dcff;border-radius:8px;
                   background:linear-gradient(#1d6fd6,#0b3a86);padding:0}      /* the icon alone names the floor / the cut */
   .dock.bar .cell ha-icon{--mdc-icon-size:calc(var(--T) * .5);margin:0}
-  .dock.bar .cell.floor,.dock.bar .cell.cut{padding:0}
+  .dock.bar .cell.floor{padding:0}
   .dock.bar .cell.open,.dock.bar .cell:hover{background:linear-gradient(#3b95f0,#1d6fd6)}
   .dock.bar .btn{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);border-width:2px;flex:none}
   .dock.bar .btn ha-icon{--mdc-icon-size:calc(var(--T) * .44)}
   .flys{position:absolute;display:flex;gap:6px;z-index:5}
   .dock.yatay .flys{bottom:calc(100% + 8px);flex-direction:column-reverse}
-  .dock.yatay .flys.f{left:0}.dock.yatay .flys.c{right:0}
+  .dock.yatay .flys.f{left:0}
   .dock.dikey .flys{left:calc(100% + 8px);flex-direction:row}
-  .dock.dikey .flys.f{top:0}.dock.dikey .flys.c{bottom:0}
+  .dock.dikey .flys.f{top:0}
   .dock.bar .flys .cell{box-shadow:0 4px 10px rgba(0,0,0,.55)}
   .dock.bar .flys .cell.active{border-color:#ffd66b;color:#ffd66b}
+  /* the view menu: --c steps away from its button, --r steps across (the choices of a view) */
+  .dock.bar .flys.v{--w:calc(var(--T) - 14px);--h:calc(var(--T) - 14px);inset:0;display:block;pointer-events:none}
+  .dock.bar .flys.v .cell{position:absolute;pointer-events:auto;width:var(--w);height:var(--h)}
+  .dock.yatay .flys.v .cell{bottom:calc(100% + 8px + (var(--c) - 1) * (var(--h) + 6px));right:calc(var(--r) * (var(--w) + 6px))}
+  .dock.dikey .flys.v .cell,.dock.iso .flys.v .cell{left:calc(100% + 8px + (var(--c) - 1) * (var(--w) + 6px));bottom:calc(var(--r) * (var(--h) + 6px));right:auto}
+  .dock.bar .flys.v .cell.toggle.active{border-color:#b388ff;color:#e3d2ff;background:linear-gradient(#7446c8,#35206b)}
+  .cell .dot{position:absolute;top:4%;right:4%;width:14%;aspect-ratio:1;border-radius:50%;background:#b388ff;border:1.5px solid #fff}
+  .dock.iso .cell .dot{top:12%;right:5%}
   /* top / side bar (1.55.0): clock cell, a bridge with the expand button, family cell; the expanded panel holds the settings button and the messages */
   .hb{position:absolute;display:flex;align-items:center;box-sizing:border-box;pointer-events:auto;background:linear-gradient(#1d6fd6,#0b3a86);box-shadow:0 0 14px rgba(90,180,255,.5)}
   .dock.yatay .hb{left:0;right:0;top:0;height:var(--T);flex-direction:row;padding:0 8px;border-bottom:2px solid #a8dcff}
@@ -570,10 +582,10 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb .end > .cell{white-space:nowrap}
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
-  .dock.iso .flys.c{left:calc(100% + 8px);bottom:0;flex-direction:row}
   .dock.iso .flys .cell{white-space:nowrap;flex:none;padding:0 4px}
   .dock.iso .flys.f .cell{width:var(--isowf,70px);min-width:0}
-  .dock.iso .flys.c .cell{height:var(--isoh,38px);width:var(--isow,70px);min-width:0;padding:0}
+  .dock.iso .flys.v{--w:var(--isow,70px);--h:var(--isoh,38px)}
+  .dock.iso .flys.v .cell{min-width:0;padding:0}
   .dock.iso .hb .bridge{position:absolute;flex:none;width:auto;height:auto}
   .dock.iso .hb .hud{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:none;box-shadow:none}
   .dock.iso .hb .fam{position:absolute}
@@ -1032,8 +1044,8 @@ class GungorsFloorCard extends HTMLElement {
     if (Object.keys(light).length) send("settings", { gf: "settings", value: light });
     for (const [d, v] of Object.entries(this._show || {}))   // decor: fixed, or while its entity is on
       send("show:" + d, { gf: "show", id: d, value: typeof v === "boolean" ? v : this._hass.states[v].state === "on" });
-    if (this._vacuum)                                 // the vacuum map: only while the dock's vacuum mode is on
-      send("vacuum", this._mode === "vacuum" ? this._vacuumMsg(this._hass.states[this._vacuum]) : { gf: "vacuum", src: null });
+    if (this._vacuum)                                 // the vacuum map: when the settings say so
+      send("vacuum", this._vacuumMapShown() ? this._vacuumMsg(this._hass.states[this._vacuum]) : { gf: "vacuum", src: null });
     for (const [id, e] of this._map) {
       if (!e) {                                       // none: its fixed value (if any), then background
         if (this._fixed.has(id)) send("value:" + id, { gf: "set", id, value: this._fixed.get(id) });
@@ -1073,10 +1085,34 @@ class GungorsFloorCard extends HTMLElement {
     this._clock();
   }
 
+  // the vacuum map shows while the floor's robot works; a press on its button holds until the robot next starts or ends
+  _vacuumBusy() {
+    return this._vacuums().some(({ e }) => VACUUM_WORKS.includes(this._hass.states[e.entity].state));
+  }
+  _vacuumMapShown() {
+    const busy = this._vacuumBusy();
+    if (this._vacuumPick && this._vacuumPick.busy !== busy) this._vacuumPick = null;
+    return this._vacuumPick ? this._vacuumPick.on : busy;
+  }
+  _toggleVacuumMap() {
+    this._vacuumPick = { on: !this._vacuumMapShown(), busy: this._vacuumBusy() };
+    this._feed();
+    this._buildDock();
+  }
+
+  // The map camera works its calibration out only when its picture is asked for (after a restart of Home Assistant it has
+  // none): ask once per picture address, the state then comes with it.
+  _wakeVacuumMap(picture) {
+    if (this._vacuumWoken === picture) return;
+    this._vacuumWoken = picture;
+    fetch(picture).catch(() => { this._vacuumWoken = null; });
+  }
+
   // the vacuum's map for the page: its picture, robot mm <-> map px, the no-go zones (robot mm) to cut out
   _vacuumMsg(st) {
     const a = st.attributes || {}, cal = a.calibration_points;
-    if (st.state === "unavailable" || !a.entity_picture || !Array.isArray(cal) || cal.length !== 3) return { gf: "vacuum", src: null };
+    if (st.state === "unavailable" || !a.entity_picture) return { gf: "vacuum", src: null };
+    if (!Array.isArray(cal) || cal.length !== 3) { this._wakeVacuumMap(a.entity_picture); return { gf: "vacuum", src: null }; }
     const trim = [];
     for (const r of Object.values(a.rooms || {}))
       if (r && /^no ?go/i.test(String(r.custom_name || r.name || "")) && [r.x0, r.y0, r.x1, r.y1].every(Number.isFinite))
@@ -1563,10 +1599,12 @@ class GungorsFloorCard extends HTMLElement {
         if (q && this._hass) this._hass.callService("switch", "toggle", { entity_id: q.entity });
         return;
       }
-      if (fm === "floor" || fm === "cut") {                                   // open / close its choices
+      if (fm === "floor" || fm === "cut" || fm === "view") {                  // open / close its choices
         if (b.classList.contains("single")) return;   // one floor / one cut: nothing to choose
         this._fly = this._fly === fm ? null : fm;
-        this._flyI = Math.max(0, this._flyOpts().findIndex((o) => o.on));
+        this._viewOpen = null;                        // the view menu starts with its views alone
+        const opts = this._flyOpts();
+        this._flyI = opts.some((o) => o.toggle) ? 0 : Math.max(0, opts.findIndex((o) => o.on));   // the remote starts at what is chosen, among views at the first
         this._buildDock();
       }
     }));
@@ -1585,18 +1623,19 @@ class GungorsFloorCard extends HTMLElement {
     const gear = this._page.settings ? '<button class="btn setbtn" title="Ayarlar"><ha-icon icon="mdi:cog"></ha-icon></button>' : "";
     const cell = (id) => {
       const isFloor = id === "floor";
-      const single = isFloor ? this._floors.length < 2 : this._page.cuts.length < 2;
-      const icon = isFloor ? floorIcon(this._floor) : CUT_ICON[this._cut];
-      const title = isFloor ? this._floor + (single ? "" : " (next floor)") : CUT_TITLE[this._cut];
-      const opts = this._fly === id ? this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}" data-opt="${i}" title="${o.title}">
-          <ha-icon icon="${o.icon}"></ha-icon></button>`).join("") : "";
-      return `<div class="end">${opts ? `<div class="flys ${isFloor ? "f" : "c"}">${opts}</div>` : ""}<button class="cell ${id}${single ? " single" : ""}${this._fly === id ? " open" : ""}"
-          data-mode="${id}" title="${title}"><ha-icon icon="${icon}"></ha-icon></button></div>`;
+      const single = isFloor ? this._floors.length < 2 : !this._views().length;
+      const icon = isFloor ? floorIcon(this._floor) : VIEW_ICON;
+      const title = isFloor ? this._floor + (single ? "" : " (next floor)") : "Görünüm";
+      const opts = this._fly === id ? this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}${o.toggle ? " toggle" : ""}${o.open ? " open" : ""}"
+          data-opt="${i}" title="${o.title}"${isFloor ? "" : ` style="--c:${o.at[0]};--r:${o.at[1]}"`}><ha-icon icon="${o.icon}"></ha-icon></button>`).join("") : "";
+      const dot = !isFloor && this._views().some((v) => v.toggle && v.on) ? '<i class="dot"></i>' : "";
+      return `<div class="end">${opts ? `<div class="flys ${isFloor ? "f" : "v"}">${opts}</div>` : ""}<button class="cell ${id}${single ? " single" : ""}${this._fly === id ? " open" : ""}"
+          data-mode="${id}" title="${title}"><ha-icon icon="${icon}"></ha-icon>${dot}</button></div>`;
     };
     const imgs = (this._config.family || []).map((f) => (f && typeof f === "object" ? f.image : f));
     const fam = imgs.some((x) => x) ? `<div class="fam">${imgs.slice(0, 3).map((im, i) => im
       ? `<div class="fc${this._famAct(i) ? " act" : ""}" data-fam="${i}"><img src="${im}" alt=""></div>` : "").join("")}</div>` : '<div class="fam"></div>';      // without portraits the cell is still there (empty), so the bridge stays centred
-    d.innerHTML = `${d.classList.contains("iso") ? '<svg class="isosvg"></svg>' : ""}<div class="tb">${cell("floor")}<div class="mid">${progs}</div>${cell("cut")}</div>
+    d.innerHTML = `${d.classList.contains("iso") ? '<svg class="isosvg"></svg>' : ""}<div class="tb">${cell("floor")}<div class="mid">${progs}</div>${cell("view")}</div>
       <div class="hb"><div class="hud"><span class="clock"></span><span class="date"></span><span class="title"></span></div>
         <div class="bridge"><button class="xp" title="Menü"><ha-icon icon="mdi:chevron-down"></ha-icon></button></div>${fam}</div>
       <div class="xpanel${this._xp ? " open" : ""}">${gear}<div class="inbox"></div></div>
@@ -1663,6 +1702,8 @@ class GungorsFloorCard extends HTMLElement {
       const b = this._dock.querySelector(`[data-mode="prog${i}"]`), st = this._hass.states[q.entity];
       if (b) b.classList.toggle("active", !!st && st.state === "on");
     });
+    const dot = !!this._dock.querySelector(".cell.view .dot"), on = this._views().some((v) => v.toggle && v.on);
+    if (this._page && this._dock.querySelector(".cell.view") && dot !== on) this._buildDock();      // the robot started or ended
   }
 
   // the dock's outline (dock px, top left origin) and its buttons' centres
@@ -1703,6 +1744,7 @@ class GungorsFloorCard extends HTMLElement {
   // the choices of the open floor / cut button: floors upwards from the floor button, cuts rightwards from the cut button
   _flyOpts() {
     if (!this._fly || !this._page) return [];
+    if (this._fly === "view") return this._viewOpts();
     const g = this._dockGeo();
     if (this._fly === "floor") return this._floors.map((f, i) => {
       const roof = isRoof(f.floor), h = roof ? ROOF_H : 56;   // the roof: a taller triangle on the boxes below it
@@ -1713,9 +1755,43 @@ class GungorsFloorCard extends HTMLElement {
       title: CUT_TITLE[c], r: { x: g.W + 8 + i * 108, y: g.cell.cut.y, w: DOCK.cellW, h: DOCK.side } }));
   }
 
+  // what changes how the house looks: views with choices (one of them is on) and views that go on and off
+  _views() {
+    if (!this._page) return [];
+    const views = [];
+    if (this._page.cuts.length > 1) views.push({ id: "cut", icon: CUT_ICON[this._cut], title: "Duvar kesiği",
+      choices: this._page.cuts.map((c) => ({ icon: CUT_ICON[c], title: CUT_TITLE[c], on: c === this._cut, run: () => this._setCut(c) })) });
+    if (this._vacuum) views.push({ id: "vacuum", icon: "mdi:robot-vacuum", title: "Robot haritası", toggle: true,
+      on: this._vacuumMapShown(), run: () => this._toggleVacuumMap() });
+    return views;
+  }
+
+  // the view menu's buttons with their places [steps away from the menu's button, steps across]: the views in a row, the
+  // choices of the open one across it. A view that is alone shows its choices at once.
+  _viewOpts() {
+    const views = this._views();
+    if (views.length === 1 && views[0].choices) return views[0].choices.map((c, i) => ({ ...c, at: [i + 1, 0] }));
+    const row = views.map((v, i) => ({ ...v, at: [i + 1, 0], open: v.id === this._viewOpen,
+      run: v.run || (() => { this._viewOpen = this._viewOpen === v.id ? null : v.id; this._buildDock(); }) }));
+    return row.concat(views.flatMap((v, i) => v.choices && v.id === this._viewOpen ? v.choices.map((c, k) => ({ ...c, at: [i + 1, k + 1] })) : []));
+  }
+
+  // the remote in the view menu: the nearest button that way; -1: back over the menu's button; null: nothing there
+  _viewStep([dx, dy]) {
+    const opts = this._viewOpts(), from = opts[this._flyI].at, upwards = this._lay === "yatay" && !this._dock.classList.contains("iso");
+    const [away, across] = upwards ? [-dy, -dx] : [dx, -dy];
+    let best = null, least = Infinity;
+    opts.forEach(({ at }, i) => {
+      const a = at[0] - from[0], c = at[1] - from[1], along = a * away + c * across, aside = Math.abs(a * across) + Math.abs(c * away);
+      if (along > 0 && along + 3 * aside < least) { best = i; least = along + 3 * aside; }
+    });
+    return best === null && (away < 0 || across < 0) ? -1 : best;
+  }
+
   _flyPick(i) {
     const o = this._flyOpts()[i];
     if (!o) return;
+    if (o.run) { o.run(); return; }
     if (this._fly === "floor") this._setFloor(o.v); else this._setCut(o.v);
   }
 
@@ -1766,6 +1842,13 @@ class GungorsFloorCard extends HTMLElement {
     if (down && this._fly && this._kz === "dock" && (dir || ok || back)) {   // floor / cut choices open: walk them, OK picks
       ev.preventDefault();
       if (ev.repeat && !dir) return;
+      if (this._fly === "view" && dir) {
+        const to = this._viewStep(dir);
+        if (to === -1) this._fly = null;
+        else if (to !== null) this._flyI = to;
+        this._buildDock();
+        return;
+      }
       const n = this._flyOpts().length, step = !dir ? 0 : this._fly === "floor" ? -dir[1] : dir[0];
       if (ok) { this._kFlyUp = true; this._flyPick(this._flyI); }
       else if (back || !step || this._flyI + step < 0) this._fly = null;   // back, across or before the first: closed
@@ -1927,7 +2010,7 @@ class GungorsFloorCard extends HTMLElement {
   }
   // the remote's walk through the dock: the screen, the cut cell, the program buttons (lowest first), the floor cell
   _dockKeys() {
-    return ["screen", "cut", ...this._progList().map((q, i) => "prog" + i).reverse(), "floor"];
+    return ["screen", "view", ...this._progList().map((q, i) => "prog" + i).reverse(), "floor"];
   }
 
   // the family portraits shown (indices of famGeo's cells), none while the panel is hidden (sun mode)
@@ -1941,7 +2024,7 @@ class GungorsFloorCard extends HTMLElement {
   _keyDrop(e) {
     const path = e && e.composedPath ? e.composedPath() : [];
     const own = path.some((n) => n.classList && (n.classList.contains("opt")
-      || (n.dataset && (n.dataset.mode === "floor" || n.dataset.mode === "cut"))));
+      || (n.dataset && ["floor", "cut", "view"].includes(n.dataset.mode))));
     if (this._fly && !own) { this._fly = null; if (this._page) this._buildDock(); }
     if (!this._kz) return;
     this._kz = null;
@@ -2295,7 +2378,7 @@ class GungorsFloorCard extends HTMLElement {
       const [cx, cy] = centroid(poly), px = 2 * cx - x0 - x1, py = 2 * cy - y0 - y1;      // padding on the wider side moves the content's middle to the shape's centroid
       cell.style.padding = [Math.max(0, py), Math.max(0, -px), Math.max(0, -py), Math.max(0, px)].map((v) => v.toFixed(1) + "px").join(" ");
     };
-    tap("floor", katB); tap("cut", boxB);
+    tap("floor", katB); tap("view", boxB);
     const bb = (poly) => ({ x0: Math.min(...poly.map((q) => q[0])), x1: Math.max(...poly.map((q) => q[0])), y0: Math.min(...poly.map((q) => q[1])), y1: Math.max(...poly.map((q) => q[1])) });
     const kb = bb(katB), cb = bb(boxB);
     d.style.setProperty("--isowf", (kb.x1 - kb.x0) + "px");      // the floor options are as wide as, and left-aligned with, the KAT inner button
