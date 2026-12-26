@@ -219,7 +219,7 @@
  * is that, else null; the page draws arrows on it in the direction it moves. Page entities of other types map to that domain; they take no input, the page only
  * shows their border and reports taps.
  */
-const CARD_VERSION = "1.67.11";
+const CARD_VERSION = "1.68.0";
 const TYPES = { light: "light", cover: "cover" };     // page entity type -> Home Assistant domain (else the type itself)
 const domainOf = (type) => TYPES[type] || type;
 // a cover may also be a position number 0-100 (a manual cover without a device, set by hand)
@@ -257,7 +257,6 @@ const LAYOUT_ALIAS = { auto: "auto", ortho: "ortho", custom: "custom", yatay: "a
 const LAYOUT_LABEL = [["auto", "Otomatik"], ["ortho", "Ortho"], ["custom", "Özel (parmakla döner)"]];
 const MODE_VIEW = { auto: { top: true, lock: true, diag: false, rotate: false }, ortho: { top: false, lock: false, diag: true, rotate: false }, custom: { top: false, lock: false, diag: true, rotate: true } };
 const DOCK_KEYS = ["screen", "cut", "floor"];     // the floor's program buttons come between cut and floor (_dockKeys)
-const CUT_LABEL = { none: "duvar", front: "ön kesik", all: "hepsi" };
 const CUT_KEY = "gungors-floor-card.cut";
 const savedCut = () => { try { return localStorage.getItem(CUT_KEY); } catch (e) { return null; } };
 // position of a page-only cover (entity none + slider: true), kept per browser
@@ -306,7 +305,6 @@ const POP_CSS = `
 `;
 
 // icon of the floor button: the number in the floor's id (kat1 -> mdi:home-floor-1)
-const floorLabel = (id) => { const m = /(\d+)/.exec(id); return m ? "Kat " + m[1] : id; };
 const rectCss = (r) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
 const floorIcon = (id) => isRoof(id) ? "mdi:home-roof" : (() => { const m = /(\d+)/.exec(id); return m && +m[1] <= 3 ? "mdi:home-floor-" + m[1] : "mdi:layers"; })();
 // the roof floor (kat3, the attic): its choice above the floor button is a triangle, the house's roof, not a box
@@ -510,10 +508,9 @@ const CSS = `${SIDE_CSS}
   .dock.dikey .tb .end:first-child{align-items:flex-start}.dock.dikey .tb .end:last-child{align-items:flex-end}
   .dock.dikey .tb .mid{flex-direction:column}
   .tb .end{position:relative}
-  .dock.bar .cell{position:relative;left:auto;top:auto;width:calc(var(--T) * 1.35);height:calc(var(--T) - 14px);border:2px solid #a8dcff;border-radius:8px;
-                  background:linear-gradient(#1d6fd6,#0b3a86);font-size:10px;padding:0}
-  .dock.dikey.bar .cell{width:calc(var(--T) - 14px);height:calc(var(--T) * 1.35)}
-  .dock.bar .cell ha-icon{--mdc-icon-size:calc(var(--T) * .42);margin-bottom:1px}
+  .dock.bar .cell{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);border:2px solid #a8dcff;border-radius:8px;
+                  background:linear-gradient(#1d6fd6,#0b3a86);padding:0}      /* the icon alone names the floor / the cut */
+  .dock.bar .cell ha-icon{--mdc-icon-size:calc(var(--T) * .5);margin:0}
   .dock.bar .cell.floor,.dock.bar .cell.cut{padding:0}
   .dock.bar .cell.open,.dock.bar .cell:hover{background:linear-gradient(#3b95f0,#1d6fd6)}
   .dock.bar .btn{position:relative;left:auto;top:auto;width:calc(var(--T) - 14px);height:calc(var(--T) - 14px);border-width:2px;flex:none}
@@ -571,15 +568,12 @@ const CSS = `${SIDE_CSS}
   .dock.iso .tb .end > .cell{position:absolute;left:0;top:0;width:100%;height:100%;border:0;border-radius:0;background:transparent;box-shadow:none;display:flex;flex-direction:column;
                            align-items:center;justify-content:center;text-align:center}      /* padding: _isoFit */
   .dock.iso .tb .end > .cell{white-space:nowrap}
-  .dock.iso .tb .end > .cell ha-icon{margin:0 0 1px}
-  .dock.iso .tb .end > .cell.cut > span{display:none}
-  .dock.iso .tb .end > .cell.cut ha-icon{margin:0}     /* the icon alone says the cut mode */
   .dock.iso .tb .end > .cell.open,.dock.iso .tb .end > .cell:hover{background:rgba(160,215,255,.2)}
   .dock.iso .flys{left:0;right:auto;bottom:calc(100% + 8px)}
   .dock.iso .flys.c{left:calc(100% + 8px);bottom:0;flex-direction:row}
   .dock.iso .flys .cell{white-space:nowrap;flex:none;padding:0 4px}
   .dock.iso .flys.f .cell{width:var(--isowf,70px);min-width:0}
-  .dock.iso .flys.c .cell{height:var(--isoh,38px);width:var(--isow,70px);min-width:0;font-size:8px;padding:0;letter-spacing:0}
+  .dock.iso .flys.c .cell{height:var(--isoh,38px);width:var(--isow,70px);min-width:0;padding:0}
   .dock.iso .hb .bridge{position:absolute;flex:none;width:auto;height:auto}
   .dock.iso .hb .hud{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;border:0;background:none;box-shadow:none}
   .dock.iso .hb .fam{position:absolute}
@@ -1506,10 +1500,10 @@ class GungorsFloorCard extends HTMLElement {
         : m.id === "camera" ? "cameras" + (single ? ": none on this floor" : " (next camera)")
         : m.id === "vacuum" ? "vacuum" + (single ? ": none on this floor" : " (map)") : m.title;
       if (isFloor || isCut) {                                     // a cell in its corner, its choice in words
-        const r = g.cell[m.id], lb = isFloor ? floorLabel(this._floor) : CUT_LABEL[this._cut];
+        const r = g.cell[m.id];
         const poly = r.pts.map(([x, y]) => `${x.toFixed(1)}px ${y.toFixed(1)}px`).join(",");
         return `<button class="cell ${m.id}${single ? " single" : ""}${this._fly === m.id ? " open" : ""}" data-mode="${m.id}" title="${title}"
-                  style="${rectCss(r)};-webkit-clip-path:polygon(${poly});clip-path:polygon(${poly})"><ha-icon icon="${icon}"></ha-icon><span>${lb}</span></button>`;
+                  style="${rectCss(r)};-webkit-clip-path:polygon(${poly});clip-path:polygon(${poly})"><ha-icon icon="${icon}"></ha-icon></button>`;
       }
       return `<button class="btn${single ? " single" : ""}" data-mode="${m.id}" title="${title}"
                 style="left:${c[0] - 35}px;top:${c[1] - 35}px"><ha-icon icon="${icon}"></ha-icon></button>`;
@@ -1518,7 +1512,7 @@ class GungorsFloorCard extends HTMLElement {
         <stop offset="0" stop-color="#1d6fd6"/><stop offset="1" stop-color="#0b3a86"/></linearGradient></defs>
         <polygon points="1,${r.h - 1} ${r.w / 2},1 ${r.w - 1},${r.h - 1}"/></svg>`;
     const opts = this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}${o.roof ? " roof" : ""}" data-opt="${i}" title="${o.title}"
-                style="${rectCss(o.r)}">${o.roof ? roofSvg(o.r) : ""}<ha-icon icon="${o.icon}"></ha-icon><span>${o.label}</span></button>`).join("");
+                style="${rectCss(o.r)}">${o.roof ? roofSvg(o.r) : ""}<ha-icon icon="${o.icon}"></ha-icon></button>`).join("");
     const fc = g.cell.floor, cc = g.cell.cut;
     // FloorplanNext settings: a right trapezoid in the screen's bottom right corner (1.53.7, inset in the screen outline in 1.53.8): its top side runs
     // parallel to the screen's slanted edge, a margin below it, its right side is at the screen's edge
@@ -1592,12 +1586,12 @@ class GungorsFloorCard extends HTMLElement {
     const cell = (id) => {
       const isFloor = id === "floor";
       const single = isFloor ? this._floors.length < 2 : this._page.cuts.length < 2;
-      const icon = isFloor ? floorIcon(this._floor) : CUT_ICON[this._cut], lb = isFloor ? floorLabel(this._floor) : CUT_LABEL[this._cut];
+      const icon = isFloor ? floorIcon(this._floor) : CUT_ICON[this._cut];
       const title = isFloor ? this._floor + (single ? "" : " (next floor)") : CUT_TITLE[this._cut];
       const opts = this._fly === id ? this._flyOpts().map((o, i) => `<button class="cell opt${o.on ? " active" : ""}" data-opt="${i}" title="${o.title}">
-          <ha-icon icon="${o.icon}"></ha-icon><span>${o.label}</span></button>`).join("") : "";
+          <ha-icon icon="${o.icon}"></ha-icon></button>`).join("") : "";
       return `<div class="end">${opts ? `<div class="flys ${isFloor ? "f" : "c"}">${opts}</div>` : ""}<button class="cell ${id}${single ? " single" : ""}${this._fly === id ? " open" : ""}"
-          data-mode="${id}" title="${title}"><ha-icon icon="${icon}"></ha-icon><span>${lb}</span></button></div>`;
+          data-mode="${id}" title="${title}"><ha-icon icon="${icon}"></ha-icon></button></div>`;
     };
     const imgs = (this._config.family || []).map((f) => (f && typeof f === "object" ? f.image : f));
     const fam = imgs.some((x) => x) ? `<div class="fam">${imgs.slice(0, 3).map((im, i) => im
@@ -1713,9 +1707,9 @@ class GungorsFloorCard extends HTMLElement {
     if (this._fly === "floor") return this._floors.map((f, i) => {
       const roof = isRoof(f.floor), h = roof ? ROOF_H : 56;   // the roof: a taller triangle on the boxes below it
       return { v: i, on: i === this._fi, icon: floorIcon(f.floor), roof,
-        label: floorLabel(f.floor), title: f.floor, r: { x: 0, y: -i * 62 - 6 - h, w: DOCK.top, h } };
+        title: f.floor, r: { x: 0, y: -i * 62 - 6 - h, w: DOCK.top, h } };
     });
-    return this._page.cuts.map((c, i) => ({ v: c, on: c === this._cut, icon: CUT_ICON[c], label: CUT_LABEL[c],
+    return this._page.cuts.map((c, i) => ({ v: c, on: c === this._cut, icon: CUT_ICON[c],
       title: CUT_TITLE[c], r: { x: g.W + 8 + i * 108, y: g.cell.cut.y, w: DOCK.cellW, h: DOCK.side } }));
   }
 
@@ -2257,9 +2251,9 @@ class GungorsFloorCard extends HTMLElement {
     if (!svg || !W || !H) return;
     const s = (this._T || 56) / 52, k = Math.tan(Math.PI / 6), m = 6;      // every slanted edge of the bent panel: 30 degrees
     const line = 3, t = (this._T || 56) - line;      // border width; the bar's thickness between the middles of its two borders
-    const cw = 150 * s, ch = 58 * s, a = 75 * s;
+    const cw = 150 * s, ch = 58 * s, a = 55 * s;      // a: the KAT end's upper edge, so that its button is about as wide as it is high; the clock above ends with it
     const bot = H - m, fx = W - m - cw;
-    const dw = Math.min(235 * s, fx - 2 * m - 6), xr = m + dw;
+    const dw = Math.min(a + 160 * s, fx - 2 * m - 6), xr = m + dw;
     const top = bot - ((xr - m - a) * k + ch), xa = m + a - t * Math.tan(Math.PI / 12), xl = xr - t;      // inner corners of the two bends
     const upper = (x) => top + (x - m - a) * k, lower = (x) => top + t + (x - xa) * k;
     const P = (pts) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
@@ -2306,11 +2300,11 @@ class GungorsFloorCard extends HTMLElement {
     const kb = bb(katB), cb = bb(boxB);
     d.style.setProperty("--isowf", (kb.x1 - kb.x0) + "px");      // the floor options are as wide as, and left-aligned with, the KAT inner button
     d.style.setProperty("--isoh", (cb.y1 - cb.y0) + "px");       // the cut options are as tall as, and bottom-aligned with, the ÖN KESİK inner button
-    d.style.setProperty("--isow", Math.max(40, Math.min(70 * s, (W - xr - 8 - m - 12) / 3)) + "px");      // the cut options (a row to the right) always fit the card
+    d.style.setProperty("--isow", (cb.x1 - cb.x0) + "px");       // and as wide
     // the dark cell under the band is the expansion area: its button in the lower left corner, the panel (settings, inbox) inside the cell above it
     const br = d.querySelector(".hb .bridge"), xp = d.querySelector(".xpanel"), bw = (this._T || 56) - 14;
     if (br) { br.style.left = (m + 6 * s) + "px"; br.style.top = (bot - 6 * s - bw) + "px"; }
-    if (xp) { const y0 = top + t + 14 * s; put(xp, m + 8 * s, y0, xa + 70 * s - m, Math.max(20, bot - 6 * s - bw - 6 * s - y0)); xp.style.right = "auto"; xp.style.bottom = "auto"; }
+    if (xp) { const y0 = top + t + 14 * s; put(xp, m + 8 * s, y0, xa + 90 * s - m, Math.max(20, bot - 6 * s - bw - 6 * s - y0)); xp.style.right = "auto"; xp.style.bottom = "auto"; }
     // the program buttons share the band's centre line evenly, from the middle of one bend to the middle of the other, and shrink when they would touch
     const bs = d.querySelectorAll(".tb .mid .btn");
     if (bs.length) {
